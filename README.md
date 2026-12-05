@@ -25,6 +25,35 @@ Never pin to a tag (`@v1`) or a branch (`@main`): a tag can move, and a branch c
 A full commit SHA is immutable, so a pinned workflow runs exactly the code that was reviewed at
 release time. MergeDelta's setup page fills the SHA in for you when you generate the workflow files.
 
+## Two ways to compare a pull request
+
+MergeDelta's setup page asks which one a repository uses.
+
+**Hosted previews.** Your host deploys every pull request (for example a Netlify deploy
+preview), and MergeDelta measures that preview against your production site. Use it when the
+app needs private credentials or services to build or render a representative page, or when
+you want production CDN behaviour and host-added response headers in the comparison.
+Default-branch snapshots require a verified production deployment (the version marker shows
+which commit is live), which a per-PR preview doesn't provide.
+
+**Local builds only: compare pull requests in GitHub Actions without deploying your app.** The
+scan runs on GitHub-hosted runners (not on your computer). In the same job it installs, builds
+and serves both the merge-base and the pull request head, then compares them under the same
+runner conditions. No hosting, production URL or preview pattern is needed. Set it with
+`localBuild` (below).
+
+- **Build requirements.** Public dependencies are fine. The app must install, build and serve a
+  representative page with no private credentials, and without services the runner can't
+  reach. Scans have no secrets. If those dependencies are essential, use hosted previews.
+- **What is measured.** The merge-base build against the pull request build, on the same
+  runner. You get the pull request comment, PR history and fix verification across pushes.
+  Production CDN behaviour and response headers your host adds need hosted previews.
+  Default-branch snapshots require a verified production deployment, so a local-builds-only
+  project has none.
+- **Bundle.** The Bundle area measures a build output folder. A static `serve.staticDir` is used
+  for it; with a start command, set `bundleDir` or switch Bundle off
+  (`"engines": { "bundle": { "enabled": false } }`). The setup page does this for you.
+
 ## Configuration: `perf.config.json`
 
 Both actions read `perf.config.json` at the repository root (change the path with each action's
@@ -50,7 +79,7 @@ exact error is printed.
 | `pages` | required | 1–20 pages to measure. `path` starts with `/`; `pageGroup` names the page in the comment and in budgets. |
 | `runs` | `3` | Lighthouse runs per side (1–9). More runs mean less noise and a longer scan. |
 | `formFactor` | `"mobile"` | `"mobile"` or `"desktop"`. |
-| `localBuild` | none | Strict merge-base mode: the scan builds the merge-base and the PR head itself and serves both on localhost, so both sides are measured in the same job. `install` and `build` are optional commands; `serve` is either `{ "staticDir": "dist" }` or `{ "start": "npm run preview -- --port $PORT", "readyPath": "/" }`. Without it, the PR preview is measured against production. |
+| `localBuild` | none | Local builds only (see above): on the GitHub-hosted runner, the scan builds the merge-base and the PR head itself and serves both on localhost, so both sides are measured in the same job. `install` and `build` are optional commands; `serve` is either `{ "staticDir": "dist" }` or `{ "start": "npm run preview -- --port $PORT", "readyPath": "/" }` (the start command must listen on `$PORT`); `bundleDir` (optional) is the folder the Bundle area measures. Without `localBuild`, the PR preview is measured against production. |
 | `engines` | all on | Turn a quality area off with `{ "<area>": { "enabled": false } }`. Areas: `a11y`, `seo`, `security`, `links`, `bundle`, `i18n`. `totalBudgetMinutes` (3–30, default 12) caps the time these areas share. Whether an area may block is decided by MergeDelta, not by this file. |
 | `blocking` | none | Per-repository thresholds for the metrics that can fail the check (see below). |
 | `budgetFile` | none | Path to a budgets file (for example `perf.budgets.json`). Over-budget metrics are reported in the comment; budgets never fail the check. |
