@@ -24709,6 +24709,7 @@ var PREVIEW_INJECTIONS = [
   }
 ];
 var PREVIEW_INJECTION_NAMES = new Set(PREVIEW_INJECTIONS.map((i) => i.name));
+var SERVING_MODES = ["static-uncompressed", "static-brotli", "app-command"];
 var SHA40 = /^[0-9a-f]{40}$/;
 var SHA256 = /^[0-9a-f]{64}$/;
 var REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -24824,7 +24825,11 @@ function checkEngine(part, at, errs) {
     if (p.previewInjections !== void 0 && isObj2(part.base) && part.base.mode === "strict-paired") {
       errs.push({ path: `${pa}.previewInjections`, message: "not allowed in strict-paired mode" });
     }
-    unknownKeys(p, ["measurements", "inconclusive", "budgets", "previewInjections", "localBuildFallback"], pa, errs);
+    unknownKeys(p, ["measurements", "inconclusive", "budgets", "previewInjections", "localBuildFallback", "servingMode"], pa, errs);
+    if (p.servingMode !== void 0) {
+      if (!SERVING_MODES.includes(p.servingMode)) errs.push({ path: `${pa}.servingMode`, message: SERVING_MODES.join(" | ") });
+      else if (!isObj2(part.base) || part.base.mode !== "strict-paired") errs.push({ path: `${pa}.servingMode`, message: "only on strict-paired engine parts" });
+    }
     if (!Array.isArray(p.measurements)) errs.push({ path: `${pa}.measurements`, message: "must be an array" });
     else {
       for (const side of ["base", "head"]) {
@@ -25598,6 +25603,30 @@ function decideCommentAction(existing, newBody, botLogins) {
 }
 
 // ../core/src/pushDelta.ts
+function measurementSetupOf(servingMode, baselineMode) {
+  if (typeof servingMode === "string" && servingMode !== "") return servingMode;
+  if (baselineMode === "strict-paired") return "local-unrecorded";
+  if (baselineMode === "production-paired" || baselineMode === "stored-snapshot") return "deployed";
+  return null;
+}
+var UNRECORDED_COMPATIBLE = /* @__PURE__ */ new Set(["static-uncompressed", "app-command"]);
+function measurementSetupChanged(before, after) {
+  if (before === null || after === null || before === after) return false;
+  if (before === "local-unrecorded") return !UNRECORDED_COMPATIBLE.has(after);
+  if (after === "local-unrecorded") return !UNRECORDED_COMPATIBLE.has(before);
+  return true;
+}
+var SETUP_LABEL = {
+  "static-uncompressed": "uncompressed",
+  "static-brotli": "Brotli",
+  "app-command": "the app's own server",
+  "local-unrecorded": "a local build before Brotli",
+  deployed: "the deployed site"
+};
+function setupLabel(s) {
+  return SETUP_LABEL[s] ?? s;
+}
+var ABSOLUTE_RULES = /* @__PURE__ */ new Set(["budget-exceeded"]);
 var ENGINE_STATE_REASON = {
   "scan-failed": "the scan did not complete",
   "no-baseline": "no baseline for this push",
@@ -25664,6 +25693,20 @@ function pushDelta(previous, current, ctx) {
       if (r.status !== "compared") {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "engine-state", ENGINE_STATE_REASON[r.status] ?? `the engine was ${r.status}`));
         continue;
+      }
+      if (prevEngine.engine === "performance" && ABSOLUTE_RULES.has(f.ruleId)) {
+        const before = measurementSetupOf(prevEngine.servingMode, prevEngine.baselineMode);
+        const after = measurementSetupOf(ctx.servingMode, ctx.baselineMode);
+        if (measurementSetupChanged(before, after)) {
+          entries.push(entryOf(
+            f,
+            prevEngine.engine,
+            "unable-to-verify",
+            "serving-mode-changed",
+            `the pages were served differently on the two pushes (${setupLabel(before)}, then ${setupLabel(after)}), so absolute budget values aren't comparable`
+          ));
+          continue;
+        }
       }
       const sameFingerprint = r.findings.filter((c) => c.finding.fingerprint === f.fingerprint);
       const again = sameFingerprint.find((c) => c.classification === "new" || c.classification === "worsened");
@@ -26150,6 +26193,37 @@ function parseConfig(text) {
 var ARTIFACT_NAME = "shipguard-artifact";
 var MAX_ARTIFACT_BYTES2 = 5 * 1024 * 1024;
 var BOT_LOGINS = ["github-actions[bot]", "mergedelta[bot]"];
+var RUN_RECORD_RETRY_MS = 5e3;
+function runRecordRetryable(status, contentType) {
+  if (status === 0 || status === 408 || status === 429 || status >= 500) return true;
+  return status === 403 && !(contentType ?? "").toLowerCase().includes("application/json");
+}
+function runRecordFailure(status, contentType) {
+  if (status === 0) return "no answer (network error or timeout)";
+  const fromBackend = (contentType ?? "").toLowerCase().includes("application/json");
+  return fromBackend ? `HTTP ${status} from MergeDelta's backend` : `HTTP ${status} before reaching MergeDelta's backend (${contentType ?? "no content type"}): blocked or failed at the network edge`;
+}
+async function recordRun(deps, token, body) {
+  const attempt = async () => {
+    try {
+      return await deps.backend.postRun({ token, body });
+    } catch {
+      return { status: 0, contentType: null };
+    }
+  };
+  let res = await attempt();
+  if (res.status >= 200 && res.status < 300) return;
+  if (runRecordRetryable(res.status, res.contentType)) {
+    deps.log(`Recording the run failed: ${runRecordFailure(res.status, res.contentType)}. Retrying once in ${RUN_RECORD_RETRY_MS / 1e3}s.`);
+    await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(RUN_RECORD_RETRY_MS);
+    res = await attempt();
+    if (res.status >= 200 && res.status < 300) {
+      deps.log("Recording the run succeeded on the retry.");
+      return;
+    }
+  }
+  deps.log(`Recording the run failed: ${runRecordFailure(res.status, res.contentType)}. The comment and check may not be posted; re-run this workflow.`);
+}
 var PostFailedError = class extends Error {
   constructor(message) {
     super(message);
@@ -26321,7 +26395,10 @@ async function runPublish(ev, deps) {
       // rule 7: the (page, metric) pairs the frozen decideMetric could not decide on this
       // push's own measurements — computed exactly as perfMetricDeltasOf computes its
       // medians, by CALLING decideMetric (never re-implementing it)
-      inconclusive: inconclusiveMetricsOf(artifact_.engines.find((e) => e.engine === "performance") ?? null)
+      inconclusive: inconclusiveMetricsOf(artifact_.engines.find((e) => e.engine === "performance") ?? null),
+      // rule 3a: this push's measurement setup, from its own performance result
+      servingMode: results.find((r) => r.engine === "performance")?.servingMode ?? null,
+      baselineMode: results.find((r) => r.engine === "performance")?.baseline.mode ?? null
     });
   }
   const comment = renderComment(results, outcome, {
@@ -26395,7 +26472,9 @@ async function runPublish(ev, deps) {
         ...r.perfMetricDeltas !== void 0 ? { perfMetricDeltas: r.perfMetricDeltas } : {},
         ...r.lcpBreakdown !== void 0 ? { lcpBreakdown: r.lcpBreakdown } : {},
         ...r.previewInjections !== void 0 ? { previewInjections: r.previewInjections } : {},
-        ...r.localBuildFallback !== void 0 ? { localBuildFallback: r.localBuildFallback } : {}
+        ...r.localBuildFallback !== void 0 ? { localBuildFallback: r.localBuildFallback } : {},
+        // CAL-6 release requirement: the next push's fix verification reads this (rule 3a)
+        ...r.servingMode !== void 0 ? { servingMode: r.servingMode } : {}
       };
     }),
     comment,
@@ -26406,7 +26485,7 @@ async function runPublish(ev, deps) {
     perfMeasurements: artifact_.engines.find((e) => e.engine === "performance")?.perf?.measurements ?? []
   };
   if (poster === "app") {
-    await deps.backend.postRun({ token: exchange.token, body: runBody });
+    await recordRun(deps, exchange.token, runBody);
   }
   if (decision.kind === "pr") {
     if (poster === "app") {
@@ -26448,7 +26527,7 @@ async function runPublish(ev, deps) {
     await deps.github.createCheckRun(headSha, { name: check.name, conclusion: check.conclusion, title: check.title, summary: check.summary }, ev.runUrl);
   }
   if (poster !== "app") {
-    await deps.backend.postRun({ token: exchange.token, body: runBody });
+    await recordRun(deps, exchange.token, runBody);
   }
   let snapshotWritten = false;
   if (decision.kind === "baseline") {
@@ -26721,6 +26800,8 @@ function performanceResult(part, engineVersion, trustedMergeBase, blockingThresh
     ...part.perf?.previewInjections && part.perf.previewInjections.length > 0 ? { previewInjections: part.perf.previewInjections } : {},
     // batch 1-2 item 1: the strict build fell back to production — one line under the table.
     ...part.perf?.localBuildFallback !== void 0 ? { localBuildFallback: part.perf.localBuildFallback } : {},
+    // how the local build was served (validated: strict-paired only)
+    ...part.perf?.servingMode !== void 0 ? { servingMode: part.perf.servingMode } : {},
     // batch 1-2 item 2 (0b-3 A3): the LCP phase table, base vs PR, from the run measurements.
     ...lcpBreakdownOf(part) !== void 0 ? { lcpBreakdown: lcpBreakdownOf(part) } : {},
     // Task 2-7 item 2: the calibrated rule's own medians per metric, from the artifact's
@@ -27003,7 +27084,7 @@ ${runUrl}`.slice(0, 65536) }
           body: JSON.stringify(args.body),
           signal: AbortSignal.timeout(15e3)
         });
-        return { status: res.status };
+        return { status: res.status, contentType: res.headers.get("content-type") };
       },
       postSnapshot: async (args) => {
         const res = await fetch(`${API_BASE}/publish-api/snapshots`, {

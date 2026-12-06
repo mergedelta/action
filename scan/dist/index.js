@@ -27763,13 +27763,24 @@ async function teardownStrictSides(deps, sides) {
   }));
   await Promise.all(jobs);
 }
+var STATIC_SERVER_SERVING_MODE = "static-brotli";
+function servingModeOf(cfg) {
+  return "staticDir" in cfg.serve ? STATIC_SERVER_SERVING_MODE : "app-command";
+}
 async function startStaticServer(opts) {
   const http = await import("node:http");
   const fs = await import("node:fs/promises");
   const path = await import("node:path");
+  const zlib = await import("node:zlib");
   const root = path.resolve(opts.root);
   const server = http.createServer((req, res) => {
     const send = (status, body, type2) => {
+      if (acceptsBrotli(req.headers["accept-encoding"]) && BROTLI_TYPES.test(type2)) {
+        const zipped = zlib.brotliCompressSync(typeof body === "string" ? Buffer.from(body) : body);
+        res.writeHead(status, { "Content-Type": type2, "Content-Length": zipped.length, "Content-Encoding": "br", Vary: "Accept-Encoding" });
+        res.end(req.method === "HEAD" ? void 0 : zipped);
+        return;
+      }
       res.writeHead(status, { "Content-Type": type2, "Content-Length": typeof body === "string" ? Buffer.byteLength(body) : body.length });
       res.end(req.method === "HEAD" ? void 0 : body);
     };
@@ -27806,6 +27817,16 @@ async function startStaticServer(opts) {
       const { port } = server.address();
       resolve({ port, stop: () => server.close() });
     });
+  });
+}
+var BROTLI_TYPES = /^(text\/html|text\/css|application\/javascript|application\/json|image\/svg\+xml|text\/plain)/;
+function acceptsBrotli(header) {
+  const value = Array.isArray(header) ? header.join(",") : header ?? "";
+  return value.split(",").some((part) => {
+    const [coding, ...params] = part.trim().split(";").map((x) => x.trim());
+    if (coding.toLowerCase() !== "br") return false;
+    const q = params.find((p) => /^q=/i.test(p));
+    return q === void 0 || Number(q.slice(2)) > 0;
   });
 }
 function contentTypeOf(name) {
@@ -35684,6 +35705,7 @@ Baseline scan of ${ctx.headSha.slice(0, 7)}. ${status}
             baseSha: strictBaseSha,
             deploymentVerified: strictDeploymentVerified,
             localBuildFallback: null,
+            servingMode: servingModeOf(config.localBuild),
             workspace,
             baseTree: prepared.worktreeDir
           });
@@ -35945,7 +35967,8 @@ ${inj.url}`, inj);
           inconclusive: [],
           budgets,
           ...previewInjections.length > 0 ? { previewInjections } : {},
-          ...strict.localBuildFallback !== null ? { localBuildFallback: { reason: strict.localBuildFallback.reason } } : {}
+          ...strict.localBuildFallback !== null ? { localBuildFallback: { reason: strict.localBuildFallback.reason } } : {},
+          ...strictMode && strict.servingMode !== void 0 ? { servingMode: strict.servingMode } : {}
         }
       }
     ]
