@@ -25,6 +25,18 @@ Never pin to a tag (`@v1`) or a branch (`@main`): a tag can move, and a branch c
 A full commit SHA is immutable, so a pinned workflow runs exactly the code that was reviewed at
 release time. MergeDelta's setup page fills the SHA in for you when you generate the workflow files.
 
+## Upgrade an existing installation
+
+1. Update the `publish` pin and merge that workflow change into the default branch.
+2. Update the `scan` pin to the same release SHA and merge it.
+3. Open a regular pull request and confirm the scan publishes a comment and check.
+
+Always update the publish pin first. Older publishers reject fields added by newer scanners.
+GitHub runs the publish workflow from the default branch, so a pull request that updates both
+pins can run the newer scanner before the newer publisher is active. This includes the v1.6.0
+to v1.6.1 upgrade, where the scanner adds the failed build side.
+Workflow changes are reported as Unverified during the upgrade.
+
 ## Two ways to compare a pull request
 
 MergeDelta's setup page asks which one a repository uses.

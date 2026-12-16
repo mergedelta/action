@@ -24867,7 +24867,10 @@ function checkEngine(part, at, errs) {
       const f = p.localBuildFallback, fa = `${pa}.localBuildFallback`;
       if (!isObj2(f)) errs.push({ path: fa, message: "must be an object" });
       else {
-        unknownKeys(f, ["reason"], fa, errs);
+        unknownKeys(f, ["reason", "side"], fa, errs);
+        if (f.side !== void 0 && (f.reason !== "build-failed" || f.side !== "head" && f.side !== "base")) {
+          errs.push({ path: `${fa}.side`, message: "head | base (only for build-failed)" });
+        }
         if (!LOCAL_BUILD_FALLBACKS.has(f.reason)) errs.push({ path: `${fa}.reason`, message: "no-merge-base | install-failed | build-failed | serve-failed | timeout" });
       }
     }
@@ -25115,6 +25118,50 @@ function toClassified(d) {
   }));
 }
 
+// src/selectorDiff.ts
+var SOURCE = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|html?|astro|vue|svelte)$/i;
+var STYLESHEET = /\.(?:css|scss|sass|less)$/i;
+var SELECTOR_TOKEN = /([.#])([A-Za-z_][\w-]*)/g;
+function addedLines(patch) {
+  const added = [];
+  let line = 0;
+  let remaining = 0;
+  for (const text of patch.split("\n")) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    if (hunk) {
+      line = Number(hunk[1]);
+      remaining = Number(hunk[2] ?? 1);
+    } else if (remaining > 0 && (text.startsWith("+") || text.startsWith(" "))) {
+      if (text.startsWith("+")) added.push({ line, text: text.slice(1) });
+      line++;
+      remaining--;
+    }
+  }
+  return added;
+}
+function selectorDiffMatches(selector, files) {
+  if (!/^[\w.#\s>+~-]+$/.test(selector)) return [];
+  const target = selector.trim().split(/[\s>+~]+/).at(-1) ?? "";
+  const tokens = new Set(Array.from(target.matchAll(SELECTOR_TOKEN), (match) => match[0]));
+  if (tokens.size === 0) return [];
+  return files.flatMap(({ filename, status, patch }) => {
+    if (!patch || !SOURCE.test(filename) || !["added", "modified", "renamed"].includes(status)) return [];
+    const match = addedLines(patch).find(({ text }) => {
+      if (STYLESHEET.test(filename)) {
+        const selectorPart = /^([^{};]+)\{/.exec(text)?.[1] ?? "";
+        if (Array.from(selectorPart.matchAll(SELECTOR_TOKEN)).some(([token]) => tokens.has(token))) return true;
+      }
+      const attributes = text.matchAll(/\b(className|class|id)\s*=\s*(["'])(.*?)\2/g);
+      for (const [, attribute, , value] of attributes) {
+        const names = attribute === "id" ? [value] : value.split(/\s+/);
+        if (names.some((name) => tokens.has((attribute === "id" ? "#" : ".") + name))) return true;
+      }
+      return false;
+    });
+    return match ? [{ path: filename, line: match.line }] : [];
+  });
+}
+
 // ../core/src/comment.ts
 var MARKER = "<!-- shipguard:v1 -->";
 var LEGACY_MARKERS = ["<!-- perf-diagnosis -->", "<!-- SHIPGUARD_SUMMARY -->"];
@@ -25134,6 +25181,11 @@ var ENGINE_LABEL = {
   i18n: "\u{1F310} i18n"
 };
 var ICON = { critical: "\u{1F534}", warning: "\u{1F7E0}", info: "\u{1F535}" };
+var CHANGED_FILE_LABEL = "Changed in this PR (matched by file path)";
+var SELECTOR_FILE_LABEL = "Possible contributor (matched selector in PR diff)";
+function isChangedFileLabel(label) {
+  return label === CHANGED_FILE_LABEL || label === SELECTOR_FILE_LABEL;
+}
 function esc(s, max2 = 300) {
   const t = s.replace(/[\r\n\t]+/g, " ").replace(/([\\`*_[\]])/g, "\\$1").replace(/\|/g, "\\|").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@(?=[A-Za-z0-9_-])/g, "@\u200B");
   return t.length > max2 ? t.slice(0, max2 - 1) + "\u2026" : t;
@@ -25169,15 +25221,27 @@ function displayUrl(raw) {
   }
   return raw;
 }
-function evidenceLine(e) {
+function evidenceLine(e, ctx) {
+  if (isChangedFileLabel(e.label)) {
+    if (ctx.unverified || e.kind !== "file" || !e.path || !ctx.repository || !/^[\w.-]+\/[\w.-]+$/.test(ctx.repository) || !/^[0-9a-f]{40}$/i.test(ctx.headSha)) return "";
+    const segments = e.path.split("/");
+    if (segments.some((segment) => !segment || segment === "." || segment === ".." || /[\uD800-\uDFFF]/u.test(segment))) return "";
+    const blob = `https://github.com/${ctx.repository}/blob/${ctx.headSha}/${segments.map(encodeURIComponent).join("/")}`;
+    if (e.label === CHANGED_FILE_LABEL && e.url === blob) {
+      return `- **Changed in this PR:** ${link(e.path, blob)} (matched by file path)`;
+    }
+    if (e.label === SELECTOR_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
+      const target = `${blob}#L${e.line}`;
+      if (e.url === target) return `- **Possible contributor:** ${link(`${e.path}:${e.line}`, target)} (matched selector in PR diff)`;
+    }
+    return "";
+  }
   const label = esc(e.label, 80);
   const side = e.side ? ` (${e.side === "base" ? "base" : "this PR"})` : "";
   if (e.kind === "element" && e.selector) return `- **${label}${side}:** ${code(e.selector)}`;
   if ((e.kind === "request" || e.kind === "script") && e.url) return `- **${label}${side}:** ${code(displayUrl(e.url))}`;
   if (e.kind === "file" && e.path) {
-    const path = code(e.path + (e.line ? `:${e.line}` : ""));
-    const isChangedFile = e.label === "Changed in this PR (matched by file path)" && e.url !== void 0 && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/[\w.%!~*'()/+-]+$/i.test(e.url);
-    return isChangedFile ? `- **Changed in this PR:** ${link(e.path, e.url)} (matched by file path)` : `- **${label}${side}:** ${path}`;
+    return `- **${label}${side}:** ${code(e.path + (e.line ? `:${e.line}` : ""))}`;
   }
   if (e.value !== void 0) {
     const unit = e.unit === "ms" ? " ms" : e.unit === "bytes" ? " B" : e.unit === "percent" ? "%" : "";
@@ -25185,7 +25249,7 @@ function evidenceLine(e) {
   }
   return `- **${label}${side}**`;
 }
-function findingSection(c, lessonBaseUrl, showPage) {
+function findingSection(c, ctx, showPage) {
   const f = c.finding;
   const tag = c.classification === "worsened" ? ` _(worse than base: ${c.baseSeverity ?? "?"} \u2192 ${f.severity})_` : "";
   const possible = f.confidence === "possible" ? " _(possible)_" : "";
@@ -25196,10 +25260,10 @@ function findingSection(c, lessonBaseUrl, showPage) {
     "",
     esc(f.explanation, 1e3)
   ];
-  const ev = f.evidence.slice(0, 8).map(evidenceLine);
+  const ev = f.evidence.slice(0, 8).map((e) => evidenceLine(e, ctx)).filter(Boolean);
   if (ev.length) lines.push("", ...ev);
   if (f.fix) lines.push("", `**Fix:** ${esc(f.fix, 1e3)}`);
-  const learn = f.lessons[0] ? link("Learn why \u2192", `${lessonBaseUrl.replace(/\/$/, "")}/${f.lessons[0]}`) : f.helpUrl ? link("Learn more \u2192", f.helpUrl) : "";
+  const learn = f.lessons[0] ? link("Learn why \u2192", `${ctx.lessonBaseUrl.replace(/\/$/, "")}/${f.lessons[0]}`) : f.helpUrl ? link("Learn more \u2192", f.helpUrl) : "";
   if (learn) lines.push("", learn);
   return lines.join("\n");
 }
@@ -25439,7 +25503,15 @@ function renderComment(results, outcome, ctx) {
   const fallbackNotes = [];
   for (const r of shown) {
     if (r.localBuildFallback === void 0 || r.engine !== "performance") continue;
-    fallbackNotes.push(`> \u{1F7E1} Strict merge-base build failed (${r.localBuildFallback.reason}); compared against production instead.`);
+    const { reason, side } = r.localBuildFallback;
+    const build = side === "head" ? "This PR's build failed" : side === "base" ? "The base commit couldn't be built" : null;
+    if (build !== null) {
+      const detail = r.status !== "scan-failed" ? `${build}. MergeDelta compared against production instead.` : side === "head" ? `${build}, so performance wasn't compared. Fix the build error and push again.` : `${build}, so performance wasn't compared. Check the base build log.`;
+      fallbackNotes.push(`> \u{1F7E1} ${detail}`);
+    } else {
+      const comparison = r.status === "scan-failed" ? "no performance comparison was completed" : "compared against production instead";
+      fallbackNotes.push(`> \u{1F7E1} Local build comparison failed (${reason}); ${comparison}.`);
+    }
   }
   const betaAreas = shown.filter((r) => outcome.engines.find((e) => e.engine === r.engine)?.maturity === "beta");
   const betaFindings = betaAreas.flatMap(
@@ -25477,7 +25549,7 @@ function renderComment(results, outcome, ctx) {
     for (const [id, line] of causeFallbackLines(r)) causeFallbacks.set(id, line);
   }
   for (const c of criticals) {
-    const s = findingSection(c, ctx.lessonBaseUrl, showPage) + causeFallbackFor(c, causeFallbacks) + lcpEvidenceFor(c, lcpTables);
+    const s = findingSection(c, ctx, showPage) + causeFallbackFor(c, causeFallbacks) + lcpEvidenceFor(c, lcpTables);
     if (used + s.length + 2 <= COMMENT_BUDGET) {
       sections.push(s);
       used += s.length + 2;
@@ -25485,7 +25557,7 @@ function renderComment(results, outcome, ctx) {
   }
   let warningSections = 0;
   for (const c of warnings) {
-    const s = findingSection(c, ctx.lessonBaseUrl, showPage) + causeFallbackFor(c, causeFallbacks) + lcpEvidenceFor(c, lcpTables);
+    const s = findingSection(c, ctx, showPage) + causeFallbackFor(c, causeFallbacks) + lcpEvidenceFor(c, lcpTables);
     if (warningSections < WARNING_SECTIONS && used + s.length + 2 <= COMMENT_BUDGET) {
       sections.push(s);
       used += s.length + 2;
@@ -26262,6 +26334,13 @@ async function runPublish(ev, deps) {
   const validated = validateArtifact(raw);
   if (!validated.ok) return rejectedRun(ev, deps, claimedPr, `artifact invalid: ${validated.errors[0]?.path ?? ""} ${validated.errors[0]?.message ?? ""}`);
   const artifact_ = validated.artifact;
+  for (const part of artifact_.engines) {
+    for (const findings of [part.headFindings, part.base?.findings ?? []]) {
+      for (const finding of findings) {
+        finding.evidence = finding.evidence.filter((e) => !isChangedFileLabel(e.label));
+      }
+    }
+  }
   if (claimedPr === null && ev.run.event === "pull_request") {
     const n = artifact_.run.prNumber;
     if (typeof n === "number" && Number.isInteger(n) && n > 0) claimedPr = n;
@@ -26382,7 +26461,7 @@ async function runPublish(ev, deps) {
   if (blockingPolicy.note !== null && !unverified) {
     outcome.summary = `${outcome.summary} ${blockingPolicy.note}`;
   }
-  if (kind === "pr" && claimedPr !== null) {
+  if (kind === "pr" && claimedPr !== null && !unverified) {
     linkCausesToChangedFiles(results, changedFiles, ev.repository.full_name, headSha);
   }
   let delta = null;
@@ -26402,6 +26481,7 @@ async function runPublish(ev, deps) {
     });
   }
   const comment = renderComment(results, outcome, {
+    repository: ev.repository.full_name,
     headSha,
     runUrl: ev.runUrl,
     lessonBaseUrl: ev.lessonBaseUrl,
@@ -26756,6 +26836,7 @@ function engineResultOf(engine, engineVersion, status, findings, part, baseline)
     inconclusive: [],
     budgets: [],
     ...part.failure !== void 0 ? { failureReason: part.failure.reason } : {},
+    ...engine === "performance" && part.perf?.localBuildFallback !== void 0 ? { localBuildFallback: part.perf.localBuildFallback } : {},
     ...part.skipReason !== void 0 ? { skipReason: part.skipReason } : {},
     ...part.environment !== void 0 ? { environment: part.environment } : {},
     // batch 2-0 Item 1: ENGINE_MATURITY decides (mayBlockFor); the old
@@ -26910,20 +26991,34 @@ function changedFileLink(resourceIdentityPath, changedFiles, repoFullName, headS
   if (candidates.length !== 1) return null;
   const filename = candidates[0].filename;
   return {
-    label: "Changed in this PR (matched by file path)",
+    label: CHANGED_FILE_LABEL,
     kind: "file",
     path: filename,
     url: `https://github.com/${repoFullName}/blob/${headSha}/${filename.split("/").map(encodeURIComponent).join("/")}`
   };
 }
+var SELECTOR_LINK_RULES = /* @__PURE__ */ new Set(["layout-shift-added", "lcp-element-changed", "lcp-resource-heavier"]);
 var FILE_LINK_RULES = /* @__PURE__ */ new Set(["render-blocking-script-added", "lcp-resource-heavier", "long-task-added"]);
 function linkCausesToChangedFiles(results, changedFiles, repoFullName, headSha) {
-  if (changedFiles === null) return;
+  if (changedFiles === null || changedFiles.length >= 3e3) return;
   for (const r of results) {
     if (r.engine !== "performance") continue;
     for (const c of r.findings) {
       const f = c.finding;
-      if (f.kind !== "cause" || !FILE_LINK_RULES.has(f.ruleId)) continue;
+      if (f.kind !== "cause") continue;
+      if (SELECTOR_LINK_RULES.has(f.ruleId) && (c.classification === "new" || c.classification === "worsened")) {
+        const selector = f.evidence.find((e) => e.kind === "element" && e.side !== "base" && e.label !== "Before")?.selector;
+        const matches = selector ? selectorDiffMatches(selector, changedFiles) : [];
+        const hints = matches.slice(0, 3).map(({ path, line }) => ({
+          kind: "file",
+          label: SELECTOR_FILE_LABEL,
+          path,
+          line,
+          url: `https://github.com/${repoFullName}/blob/${headSha}/${path.split("/").map(encodeURIComponent).join("/")}#L${line}`
+        }));
+        f.evidence = [...f.evidence, ...hints];
+      }
+      if (!FILE_LINK_RULES.has(f.ruleId)) continue;
       const identity = f.id.slice(f.ruleId.length + 1);
       if (!/^\//.test(identity)) continue;
       const link2 = changedFileLink(identity, changedFiles, repoFullName, headSha);
@@ -26977,7 +27072,7 @@ async function main() {
             pull_number: n,
             per_page: 100
           });
-          return files.map((f) => ({ filename: f.filename, status: f.status ?? "modified" }));
+          return files.map((f) => ({ filename: f.filename, status: f.status ?? "modified", patch: f.patch }));
         } catch {
           return null;
         }

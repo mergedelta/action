@@ -27676,11 +27676,11 @@ async function prepareSide(deps, cfg, side, tree, sha, timeoutMinutes) {
     deps.log(`local-build ${side}: ${name} (${command}) in ${tree}`);
     const res = await deps.runCommand({ command, cwd: tree, env, timeoutMs });
     if (res === null) {
-      return { ok: false, fallback: name === "install" ? "install-failed" : "build-failed", why: `${side} ${name} command could not start: ${command}` };
+      return { ok: false, fallback: name === "install" ? "install-failed" : "build-failed", ...name === "build" ? { side } : {}, why: `${side} ${name} command could not start: ${command}` };
     }
     if (res.code !== 0) {
       for (const line of res.lastLines) deps.log(line);
-      return { ok: false, fallback: name === "install" ? "install-failed" : "build-failed", why: `${side} ${name} exited ${res.code} (last ${res.lastLines.length} lines above)` };
+      return { ok: false, fallback: name === "install" ? "install-failed" : "build-failed", ...name === "build" ? { side } : {}, why: `${side} ${name} exited ${res.code} (last ${res.lastLines.length} lines above)` };
     }
   }
   const port = await deps.freePort();
@@ -35679,7 +35679,7 @@ Baseline scan of ${ctx.headSha.slice(0, 7)}. ${status}
   let localBuildFallback = null;
   if (config.localBuild !== null) {
     if (!strictInput) {
-      localBuildFallback = { reason: "serve-failed", why: "localBuild configured but the scan action wired no local-build dependencies" };
+      localBuildFallback = { detail: { reason: "serve-failed" }, why: "localBuild configured but the scan action wired no local-build dependencies" };
       deps.log(`local-build unavailable: ${localBuildFallback.why}; falling back.`);
     } else {
       const timeoutMinutes = parseBuildTimeout(buildTimeoutInput, deps.log);
@@ -35713,7 +35713,7 @@ Baseline scan of ${ctx.headSha.slice(0, 7)}. ${status}
           await teardownStrictSides(local, { base: prepared.base, head: prepared.head, worktreeDir: prepared.worktreeDir });
         }
       }
-      localBuildFallback = { reason: prepared.fallback, why: prepared.why };
+      localBuildFallback = { detail: { reason: prepared.fallback, side: prepared.side }, why: prepared.why };
       deps.log(`local-build failed (${prepared.fallback}): ${prepared.why}; falling back.`);
       await teardownStrictSides(local, { worktreeDir: null });
     }
@@ -35749,7 +35749,7 @@ Baseline scan of ${ctx.headSha.slice(0, 7)}. ${status}
             measurements: [],
             inconclusive: [],
             budgets: [],
-            localBuildFallback: { reason: localBuildFallback.reason }
+            localBuildFallback: localBuildFallback.detail
           }
         }
       ]
@@ -35771,7 +35771,7 @@ ${reason}
       artifact: text,
       summary: `## MergeDelta scan
 
-Strict merge-base build failed (${localBuildFallback.reason}): ${localBuildFallback.why}. No production inputs to fall back to; performance recorded scan-failed.
+Local build comparison failed (${localBuildFallback.detail.side ? `${localBuildFallback.detail.side} ` : ""}${localBuildFallback.detail.reason}): ${localBuildFallback.why}. No production inputs to fall back to; performance recorded scan-failed.
 `
     };
   }
@@ -35950,6 +35950,7 @@ ${inj.url}`, inj);
         engine: "performance",
         engineVersion: ctx.engineVersion,
         status: anyVersionMismatch ? "scan-failed" : "completed",
+        ...anyVersionMismatch ? { failure: { reason: "browser-mismatch" } } : {},
         headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: "navigation" } })),
         headFindings,
         base: {
@@ -35967,7 +35968,7 @@ ${inj.url}`, inj);
           inconclusive: [],
           budgets,
           ...previewInjections.length > 0 ? { previewInjections } : {},
-          ...strict.localBuildFallback !== null ? { localBuildFallback: { reason: strict.localBuildFallback.reason } } : {},
+          ...strict.localBuildFallback !== null ? { localBuildFallback: strict.localBuildFallback.detail } : {},
           ...strictMode && strict.servingMode !== void 0 ? { servingMode: strict.servingMode } : {}
         }
       }
