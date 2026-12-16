@@ -35822,6 +35822,7 @@ ${reason}
   const headFindings = [];
   const budgets = [];
   const analyses = [];
+  let lighthouseVersionMismatch = false;
   const headInjections = /* @__PURE__ */ new Map();
   const baseInjectionNames = /* @__PURE__ */ new Set();
   for (const page of config.pages) {
@@ -35861,7 +35862,12 @@ ${inj.url}`, inj);
     headPages.push({ url: prPageUrl, success: headCollected.runs.length > 0 });
     basePages.push({ url: basePageUrl, success: baseCollected.runs.length > 0 });
     if (!versionsMatch && baseRuns.length > 0 && headRuns.length > 0) {
-      deps.log(`Lighthouse major versions differ (base ${baseRuns[0].lighthouseVersion}, head ${headRuns[0].lighthouseVersion}): engine part scan-failed.`);
+      if (baseMajor !== null && headMajor !== null) {
+        deps.log(`Lighthouse major versions differ (base ${baseRuns[0].lighthouseVersion}, head ${headRuns[0].lighthouseVersion}): engine part scan-failed.`);
+        lighthouseVersionMismatch = true;
+      } else {
+        deps.log("A Lighthouse major version could not be determined: engine part scan-failed.");
+      }
       analyses.push({ path: page.path, pageGroup: page.pageGroup, analysis: null, baseObs: [], prObs: [] });
       continue;
     }
@@ -35888,8 +35894,8 @@ ${inj.url}`, inj);
       prObs: medianObservations(headCollected.runs, page.pageGroup)
     });
   }
-  const anyVersionMismatch = analyses.some((a) => a.analysis === null);
-  if (!anyVersionMismatch) {
+  const anyPageNotCompared = analyses.some((a) => a.analysis === null);
+  if (!anyPageNotCompared) {
     for (const a of analyses) {
       headFindings.push(...adaptPerfFindings(a.analysis.findings, joinUrl(prUrl, a.path)));
     }
@@ -35949,8 +35955,8 @@ ${inj.url}`, inj);
       {
         engine: "performance",
         engineVersion: ctx.engineVersion,
-        status: anyVersionMismatch ? "scan-failed" : "completed",
-        ...anyVersionMismatch ? { failure: { reason: "browser-mismatch" } } : {},
+        status: anyPageNotCompared ? "scan-failed" : "completed",
+        ...lighthouseVersionMismatch ? { failure: { reason: "browser-mismatch" } } : {},
         headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: "navigation" } })),
         headFindings,
         base: {
