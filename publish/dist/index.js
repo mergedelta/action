@@ -24368,6 +24368,67 @@ function readArtifactZip(bytes, max2 = MAX_UNZIPPED_BYTES) {
   return new TextDecoder("utf-8", { fatal: true }).decode(data);
 }
 
+// src/history.ts
+var SHA = /^[0-9a-f]{40}$/;
+async function walk(start, stopAt, limit, cache, fetchFrom) {
+  const chain = [];
+  let cur = start;
+  while (cur !== null && chain.length < limit) {
+    if (!cache.has(cur)) await fetchFrom(cur);
+    const parents = cache.get(cur);
+    if (parents === void 0) throw new Error(`commit ${cur.slice(0, 7)} not returned by GitHub`);
+    const firstParent = parents[0] ?? null;
+    chain.push({ sha: cur, firstParent });
+    if (cur === stopAt) break;
+    cur = firstParent;
+  }
+  return chain;
+}
+async function reportMainHistory(deps, token, branch, opts = {}) {
+  const attempts = opts.attempts ?? 3;
+  const maxFetches = opts.maxFetches ?? 40;
+  try {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const view = await deps.getHistory(token);
+      if (view === null) return "unsupported";
+      if (view.defaultBranch !== branch) {
+        deps.log(`MergeDelta history: not reported (this run is on ${branch}, the project's default branch is ${view.defaultBranch}).`);
+        return "failed";
+      }
+      const tip = await deps.branchTip(branch);
+      if (tip === null || !SHA.test(tip)) throw new Error("the default branch tip could not be read");
+      if (tip === view.tipSha && view.openBottom === null) return "unchanged";
+      const cache = /* @__PURE__ */ new Map();
+      let fetches = 0;
+      const fetchFrom = async (sha) => {
+        if (++fetches > maxFetches) throw new Error("GitHub list-call budget exhausted");
+        for (const c of await deps.listCommits(sha)) {
+          if (SHA.test(c.sha)) cache.set(c.sha, c.parents.filter((p) => SHA.test(p)));
+        }
+      };
+      const limit = Math.max(1, Math.min(view.maxCommits, 1e3));
+      const chain = await walk(tip, view.tipSha, limit, cache, fetchFrom);
+      const backfill = view.openBottom !== null && SHA.test(view.openBottom) ? { from: view.openBottom, chain: await walk(view.openBottom, null, limit, cache, fetchFrom) } : null;
+      const res = await deps.postHistory(token, { branch, expectedTip: view.tipSha, observedTip: tip, chain, backfill });
+      if (res.status === 200) {
+        deps.log(`MergeDelta history: reported ${chain.length} commit(s)${backfill !== null ? ` and ${backfill.chain.length} older commit(s)` : ""} up to ${tip.slice(0, 7)}.`);
+        return "reported";
+      }
+      if (res.status === 409) {
+        deps.log(`MergeDelta history: another run updated the tip first; refreshing (attempt ${attempt} of ${attempts}).`);
+        continue;
+      }
+      if (res.status === 404) return "unsupported";
+      deps.log(`MergeDelta history: not recorded (HTTP ${res.status}).`);
+      return "failed";
+    }
+    return "stale";
+  } catch (e) {
+    deps.log(`MergeDelta history: not reported (${e instanceof Error ? e.message : String(e)}).`);
+    return "failed";
+  }
+}
+
 // ../core/src/finding.ts
 var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18n"];
 var SEVERITY_ORDER = ["critical", "warning", "info"];
@@ -25844,13 +25905,13 @@ var EXPECTED_SCAN_WORKFLOW = ".github/workflows/mergedelta-scan.yml";
 var ACCEPTED_SCAN_WORKFLOWS = [EXPECTED_SCAN_WORKFLOW];
 var MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
 var PROTECTED_PATHS = [".github/workflows/", ".github/actions/", ".mergedelta.yml", ".mergedelta/", "mergedelta.config.json", ".shipguard.yml", ".shipguard/", "shipguard.config.json", "perf.config.json"];
-var SHA = /^[0-9a-f]{40}$/;
+var SHA2 = /^[0-9a-f]{40}$/;
 function decideTrust(ev, gh, claim) {
   const run = ev.workflow_run;
   const no = (reason) => ({ accept: false, reason });
   if (!ACCEPTED_SCAN_WORKFLOWS.includes(run.path)) return no(`unexpected workflow ${run.path}`);
   if (run.conclusion !== "success") return no(`scan run did not succeed (${run.conclusion ?? "none"})`);
-  if (!SHA.test(run.head_sha)) return no("bad head sha in event");
+  if (!SHA2.test(run.head_sha)) return no("bad head sha in event");
   if (!(claim.bytes > 0 && claim.bytes <= MAX_ARTIFACT_BYTES)) return no("artifact size out of bounds");
   if (claim.repository !== ev.repository.full_name) return no("repository mismatch");
   if (claim.headSha !== run.head_sha) return no("head sha mismatch");
@@ -26497,6 +26558,8 @@ async function runPublish(ev, deps) {
     runAttempt,
     outcome: "published",
     prNumber: claimedPr,
+    // spec 81: the branch the PR targets, as GitHub reports it (null for baseline runs)
+    baseRef: gh.pull?.base.ref ?? null,
     conclusion: outcome.conclusion,
     unverified,
     unverifiedReason,
@@ -26632,6 +26695,9 @@ async function runPublish(ev, deps) {
       });
       snapshotWritten = snapshotWritten || res.status === 201;
     }
+  }
+  if (decision.kind === "baseline" && deps.history !== void 0) {
+    await reportMainHistory(deps.history, exchange.token, ev.repository.default_branch);
   }
   await deps.writeSummary(comment);
   return {
@@ -27227,6 +27293,37 @@ ${runUrl}`.slice(0, 65536) }
       } : {}
     },
     // in-memory unzip with an expanded-size limit (unzip.ts); never touches disk or env files
+    // spec 81 (option B): the default branch's first-parent history, read with THIS job's
+    // workflow token (contents: read). The GitHub App never reads repository contents.
+    history: {
+      branchTip: async (branch) => {
+        const { data } = await octokit.rest.repos.getBranch({ owner, repo, branch });
+        return data.commit.sha;
+      },
+      listCommits: async (sha) => {
+        const { data } = await octokit.rest.repos.listCommits({ owner, repo, sha, per_page: 100 });
+        return data.map((c) => ({ sha: c.sha, parents: c.parents.map((p) => p.sha) }));
+      },
+      getHistory: async (token) => {
+        const res = await fetch(`${API_BASE}/publish-api/history`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15e3)
+        });
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`history read failed: ${res.status}`);
+        return await res.json();
+      },
+      postHistory: async (token, body) => {
+        const res = await fetch(`${API_BASE}/publish-api/history`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(3e4)
+        });
+        return { status: res.status };
+      },
+      log: (m) => core.info(m)
+    },
     unzipArtifact: async (bytes) => readArtifactZip(bytes),
     // task 2-7 item 3: read the repo config at the TRUSTED merge-base SHA through the
     // contents API (the job already has contents: read). The pipeline never reads the
