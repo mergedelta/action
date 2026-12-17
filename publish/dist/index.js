@@ -24770,6 +24770,8 @@ var PREVIEW_INJECTIONS = [
   }
 ];
 var PREVIEW_INJECTION_NAMES = new Set(PREVIEW_INJECTIONS.map((i) => i.name));
+var VERSION_STRING = /^[0-9][0-9A-Za-z.]{0,39}$/;
+var SCANNER_RELEASE_PATTERN = /^(v\d{1,3}\.\d{1,3}\.\d{1,3}(-[0-9A-Za-z.]{1,20})?|dev)$/;
 var SERVING_MODES = ["static-uncompressed", "static-brotli", "app-command"];
 var SHA40 = /^[0-9a-f]{40}$/;
 var SHA256 = /^[0-9a-f]{64}$/;
@@ -24902,7 +24904,16 @@ function checkEngine(part, at, errs) {
           errs.push({ path: ma, message: "must be an object" });
           return;
         }
-        unknownKeys(m, ["url", "side", "index", "valid", "invalidReason", "metrics", "lcpBreakdown"], ma, errs);
+        unknownKeys(m, ["url", "side", "index", "valid", "invalidReason", "metrics", "lcpBreakdown", "environment"], ma, errs);
+        if (m.environment !== void 0) {
+          const e = m.environment;
+          if (!isObj2(e)) errs.push({ path: `${ma}.environment`, message: "must be an object" });
+          else {
+            unknownKeys(e, ["chrome", "lighthouse"], `${ma}.environment`, errs);
+            if (typeof e.chrome !== "string" || !VERSION_STRING.test(e.chrome)) errs.push({ path: `${ma}.environment.chrome`, message: "short version string" });
+            if (typeof e.lighthouse !== "string" || !VERSION_STRING.test(e.lighthouse)) errs.push({ path: `${ma}.environment.lighthouse`, message: "short version string" });
+          }
+        }
         if (typeof m.url !== "string" || !/^https?:\/\//.test(m.url) || m.url.length > 2048) errs.push({ path: `${ma}.url`, message: "http(s) URL, \u2264 2048 chars" });
         if (m.side !== "base" && m.side !== "head") errs.push({ path: `${ma}.side`, message: "base | head" });
         if (!isInt(m.index, 0)) errs.push({ path: `${ma}.index`, message: "integer \u2265 0" });
@@ -24969,7 +24980,12 @@ function validateArtifact(raw) {
   if (!isInt(a.findingSchemaVersion, 1)) errs.push({ path: "artifact.findingSchemaVersion", message: "integer \u2265 1" });
   if (!isInt(a.fingerprintVersion, 1)) errs.push({ path: "artifact.fingerprintVersion", message: "integer \u2265 1" });
   if (!isObj2(a.tool) || a.tool.name !== "shipguard" || typeof a.tool.version !== "string" || a.tool.version.length > 40) errs.push({ path: "artifact.tool", message: "{ name: 'shipguard', version }" });
-  else unknownKeys(a.tool, ["name", "version"], "artifact.tool", errs);
+  else {
+    unknownKeys(a.tool, ["name", "version", "release"], "artifact.tool", errs);
+    if (a.tool.release !== void 0 && (typeof a.tool.release !== "string" || !SCANNER_RELEASE_PATTERN.test(a.tool.release))) {
+      errs.push({ path: "artifact.tool.release", message: "vX.Y.Z (optionally -suffix) or dev" });
+    }
+  }
   if (typeof a.configHash !== "string" || !SHA256.test(a.configHash)) errs.push({ path: "artifact.configHash", message: "64 hex chars" });
   const r = a.run;
   if (!isObj2(r)) errs.push({ path: "artifact.run", message: "must be an object" });
@@ -25223,6 +25239,40 @@ function selectorDiffMatches(selector, files) {
   });
 }
 
+// ../core/src/lessons.ts
+var LESSON_GUIDES = {
+  "lcp": "https://web.dev/articles/lcp",
+  "lcp-breakdown": "https://web.dev/articles/optimize-lcp",
+  "lcp-discovery": "https://web.dev/articles/optimize-lcp",
+  "lazy-loading": "https://web.dev/articles/lcp-lazy-loading",
+  "inp": "https://web.dev/articles/inp",
+  "long-tasks": "https://web.dev/articles/optimize-long-tasks",
+  "js-cost": "https://web.dev/articles/reduce-javascript-payloads-with-code-splitting",
+  "cls": "https://web.dev/articles/optimize-cls",
+  "ttfb-fcp": "https://web.dev/articles/fcp",
+  "crp": "https://web.dev/articles/critical-rendering-path",
+  "ttfb-server": "https://web.dev/articles/optimize-ttfb",
+  "backend-bottlenecks": "https://web.dev/articles/optimize-ttfb",
+  "navigation": "https://web.dev/articles/ttfb",
+  "user-centric": "https://web.dev/articles/user-centric-performance-metrics",
+  "connections": "https://web.dev/articles/preconnect-and-dns-prefetch",
+  "resource-hints": "https://web.dev/articles/preconnect-and-dns-prefetch",
+  "resource-priorities": "https://web.dev/articles/fetch-priority",
+  "http-caching": "https://web.dev/articles/http-cache",
+  "cache-busting": "https://web.dev/articles/love-your-cache",
+  "edge-compute": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+  "compression": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Compression",
+  "http-versions": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Evolution_of_HTTP",
+  "image-formats": "https://web.dev/articles/choose-the-right-image-format",
+  "third-party-cost": "https://web.dev/articles/efficiently-load-third-party-javascript",
+  "tag-governance": "https://web.dev/articles/tag-best-practices"
+};
+function lessonUrl(base, slug) {
+  const b = base.trim().replace(/\/+$/, "");
+  if (b !== "") return `${b}/${slug}`;
+  return Object.prototype.hasOwnProperty.call(LESSON_GUIDES, slug) ? LESSON_GUIDES[slug] : null;
+}
+
 // ../core/src/comment.ts
 var MARKER = "<!-- shipguard:v1 -->";
 var LEGACY_MARKERS = ["<!-- perf-diagnosis -->", "<!-- SHIPGUARD_SUMMARY -->"];
@@ -25244,8 +25294,10 @@ var ENGINE_LABEL = {
 var ICON = { critical: "\u{1F534}", warning: "\u{1F7E0}", info: "\u{1F535}" };
 var CHANGED_FILE_LABEL = "Changed in this PR (matched by file path)";
 var SELECTOR_FILE_LABEL = "Possible contributor (matched selector in PR diff)";
+var INSERTED_ABOVE_LABEL = "Inserted above it (this PR)";
+var INSERTED_FILE_LABEL = "Possible contributor (inserted above the shifted element, matched in PR diff)";
 function isChangedFileLabel(label) {
-  return label === CHANGED_FILE_LABEL || label === SELECTOR_FILE_LABEL;
+  return label === CHANGED_FILE_LABEL || label === SELECTOR_FILE_LABEL || label === INSERTED_FILE_LABEL;
 }
 function esc(s, max2 = 300) {
   const t = s.replace(/[\r\n\t]+/g, " ").replace(/([\\`*_[\]])/g, "\\$1").replace(/\|/g, "\\|").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@(?=[A-Za-z0-9_-])/g, "@\u200B");
@@ -25295,6 +25347,10 @@ function evidenceLine(e, ctx) {
       const target = `${blob}#L${e.line}`;
       if (e.url === target) return `- **Possible contributor:** ${link(`${e.path}:${e.line}`, target)} (matched selector in PR diff)`;
     }
+    if (e.label === INSERTED_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
+      const target = `${blob}#L${e.line}`;
+      if (e.url === target) return `- **Possible contributor:** ${link(`${e.path}:${e.line}`, target)} (inserted above the shifted element, matched in PR diff)`;
+    }
     return "";
   }
   const label = esc(e.label, 80);
@@ -25324,7 +25380,8 @@ function findingSection(c, ctx, showPage) {
   const ev = f.evidence.slice(0, 8).map((e) => evidenceLine(e, ctx)).filter(Boolean);
   if (ev.length) lines.push("", ...ev);
   if (f.fix) lines.push("", `**Fix:** ${esc(f.fix, 1e3)}`);
-  const learn = f.lessons[0] ? link("Learn why \u2192", `${ctx.lessonBaseUrl.replace(/\/$/, "")}/${f.lessons[0]}`) : f.helpUrl ? link("Learn more \u2192", f.helpUrl) : "";
+  const lessonHref = f.lessons[0] ? lessonUrl(ctx.lessonBaseUrl, f.lessons[0]) : null;
+  const learn = lessonHref !== null ? link("Learn why \u2192", lessonHref) : f.helpUrl ? link("Learn more \u2192", f.helpUrl) : "";
   if (learn) lines.push("", learn);
   return lines.join("\n");
 }
@@ -25678,7 +25735,7 @@ function renderComment(results, outcome, ctx) {
   }
   const reportLink = ctx.reportUrl ? `${link("Dashboard", ctx.reportUrl)} \xB7 ` : "";
   const pageNote = pages.length === 1 ? `Page ${code(displayUrl(pages[0]), 120)} \xB7 ` : "";
-  tail.push(`<sub>${pageNote}${reportLink}${link("Full report", ctx.runUrl)} \xB7 MergeDelta \xB7 ${code(ctx.headSha.slice(0, 7))}</sub>`);
+  tail.push(`<sub>${pageNote}${reportLink}${link("Full report", ctx.runUrl)} \xB7 ${link("How to read this", "https://mergedelta.netlify.app/#/docs/pr-comment")} \xB7 MergeDelta \xB7 ${code(ctx.headSha.slice(0, 7))}</sub>`);
   let bodyBlocks = [head.join("\n"), ...banners, table.join("\n"), ...fallbackNotes, ...sincePush === "" ? [] : [sincePush], ...sections, ...betaBlocks, ...tail];
   let body = bodyBlocks.join("\n\n") + "\n";
   if (body.length > COMMENT_LIMIT && betaBlocks.length > 0) {
@@ -26625,7 +26682,10 @@ async function runPublish(ev, deps) {
     // task 2-9 item 4: the fix-verification delta, stored for the read API and the next
     // push's /context lookup (which reads the previous head from the row, not from here)
     ...storedDelta !== null && storedDelta.entries.length > 0 ? { sincePreviousPush: storedDelta } : {},
-    perfMeasurements: artifact_.engines.find((e) => e.engine === "performance")?.perf?.measurements ?? []
+    perfMeasurements: artifact_.engines.find((e) => e.engine === "performance")?.perf?.measurements ?? [],
+    // spec 81: the scanner's own release, as the (validated) artifact states it. Never this
+    // publisher's version: a publisher-only upgrade must not start a new measurement series.
+    ...artifact_.tool.release !== void 0 ? { scannerRelease: artifact_.tool.release } : {}
   };
   if (poster === "app") {
     await recordRun(deps, exchange.token, runBody);
@@ -27073,15 +27133,27 @@ function linkCausesToChangedFiles(results, changedFiles, repoFullName, headSha) 
       const f = c.finding;
       if (f.kind !== "cause") continue;
       if (SELECTOR_LINK_RULES.has(f.ruleId) && (c.classification === "new" || c.classification === "worsened")) {
-        const selector = f.evidence.find((e) => e.kind === "element" && e.side !== "base" && e.label !== "Before")?.selector;
+        const selector = f.evidence.find((e) => e.kind === "element" && e.side !== "base" && e.label !== "Before" && e.label !== INSERTED_ABOVE_LABEL)?.selector;
         const matches = selector ? selectorDiffMatches(selector, changedFiles) : [];
-        const hints = matches.slice(0, 3).map(({ path, line }) => ({
+        const hint = (label) => ({ path, line }) => ({
           kind: "file",
-          label: SELECTOR_FILE_LABEL,
+          label,
           path,
           line,
           url: `https://github.com/${repoFullName}/blob/${headSha}/${path.split("/").map(encodeURIComponent).join("/")}#L${line}`
-        }));
+        });
+        const hints = matches.slice(0, 3).map(hint(SELECTOR_FILE_LABEL));
+        if (f.ruleId === "layout-shift-added") {
+          const seen = new Set(hints.map((h) => `${h.path}:${h.line}`));
+          for (const e of f.evidence) {
+            if (e.kind !== "element" || e.label !== INSERTED_ABOVE_LABEL || !e.selector) continue;
+            for (const m of selectorDiffMatches(e.selector, changedFiles)) {
+              if (hints.length >= 3 || seen.has(`${m.path}:${m.line}`)) continue;
+              seen.add(`${m.path}:${m.line}`);
+              hints.push(hint(INSERTED_FILE_LABEL)(m));
+            }
+          }
+        }
         f.evidence = [...f.evidence, ...hints];
       }
       if (!FILE_LINK_RULES.has(f.ruleId)) continue;
@@ -27101,7 +27173,7 @@ function pageUrlOf(part) {
 var API_BASE = core.getInput("mergedelta-api") || "https://ietochxecbljqodazkik.supabase.co/functions/v1";
 var INGEST_KEY = core.getInput("ingest-key");
 var POSTER = core.getInput("poster") === "app" ? "app" : "actions";
-var LESSON_BASE = "https://webperformancelearn.com/lessons";
+var LESSON_BASE = "";
 async function main() {
   const ctx = github.context;
   if (ctx.eventName !== "workflow_run" || !ctx.payload.workflow_run) {
