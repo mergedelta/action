@@ -36,6 +36,10 @@ GitHub runs the publish workflow from the default branch, so a pull request that
 pins can run the newer scanner before the newer publisher is active. This includes the v1.6.0
 to v1.6.1 upgrade, where the scanner adds the failed build side.
 Workflow changes are reported as Unverified during the upgrade.
+If a version-change PR shows “Scan did not complete” despite a successful scan job,
+check the scanner and publisher pins in the two workflow logs. An older publisher may
+reject a newer artifact. Merge the publisher update first, then rerun the scan and
+confirm a regular PR gets a complete comparison.
 
 ## Two ways to compare a pull request
 

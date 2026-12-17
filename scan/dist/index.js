@@ -24802,6 +24802,77 @@ function loadPlaywrightCore(dir = bundleDir()) {
   return req("./vendor/playwright-core");
 }
 
+// src/insertionProbe.ts
+var MAX_LEVELS = 12;
+var MAX_SIBLINGS = 40;
+var MAX_INSERTED = 2;
+var hasToken = (s) => /[#.]/.test(s);
+function insertedAbove(base, head) {
+  if (base === null || head === null) return [];
+  if (base.levels.length !== head.levels.length || base.levels.length === 0) return [];
+  if (base.levels.some((l, i) => l.parent !== head.levels[i].parent)) return [];
+  const out = [];
+  for (let i = 0; i < head.levels.length && out.length < MAX_INSERTED; i++) {
+    const remaining = /* @__PURE__ */ new Map();
+    for (const s of base.levels[i].preceding) remaining.set(s, (remaining.get(s) ?? 0) + 1);
+    for (const s of [...head.levels[i].preceding].reverse()) {
+      const n2 = remaining.get(s) ?? 0;
+      if (n2 > 0) {
+        remaining.set(s, n2 - 1);
+        continue;
+      }
+      if (hasToken(s) && !out.includes(s) && out.length < MAX_INSERTED) out.push(s);
+    }
+  }
+  return out;
+}
+function collectAbove(args) {
+  const doc = globalThis.document;
+  const ident = /^[A-Za-z_][\w-]{0,63}$/;
+  const sig = (el2) => {
+    const id = el2.id && ident.test(el2.id) ? `#${el2.id}` : "";
+    const classes = Array.from(el2.classList).filter((c) => ident.test(c)).sort().slice(0, 8).map((c) => `.${c}`).join("");
+    return `${el2.tagName.toLowerCase()}${id}${classes}`;
+  };
+  let matches;
+  try {
+    matches = doc.querySelectorAll(args.selector);
+  } catch {
+    return null;
+  }
+  if (matches.length !== 1) return null;
+  const levels = [];
+  let el = matches[0];
+  while (el !== null && el.parentElement !== null && el !== doc.body && levels.length < args.maxLevels) {
+    const preceding = [];
+    for (let s = el.previousElementSibling; s !== null && preceding.length < args.maxSiblings; s = s.previousElementSibling) {
+      if (s.tagName === "SCRIPT" || s.tagName === "STYLE" || s.tagName === "LINK" || s.tagName === "TEMPLATE") continue;
+      preceding.unshift(sig(s));
+    }
+    levels.push({ parent: sig(el.parentElement), preceding });
+    el = el.parentElement;
+  }
+  return { levels };
+}
+function browserProbe(getBrowser, log, settleMs = 1500) {
+  return {
+    async above(url, selector) {
+      let page = null;
+      try {
+        page = await (await getBrowser()).newPage();
+        await page.goto(url, { waitUntil: "load", timeout: 3e4 });
+        await page.waitForTimeout(settleMs);
+        return await page.evaluate(collectAbove, { selector, maxLevels: MAX_LEVELS, maxSiblings: MAX_SIBLINGS });
+      } catch (e) {
+        log(`insertion probe skipped for ${selector}: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
+        return null;
+      } finally {
+        await page?.close().catch(() => void 0);
+      }
+    }
+  };
+}
+
 // src/main.ts
 var import_node_child_process = require("node:child_process");
 var import_node_os = require("node:os");
@@ -27506,6 +27577,38 @@ function causeSignalsOf(lhr, pageUrl) {
   };
 }
 
+// ../core/src/finding.ts
+var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18n"];
+var FINDING_SCHEMA_VERSION = 1;
+var FINGERPRINT_VERSION = 2;
+
+// ../core/src/run.ts
+var ARTIFACT_SCHEMA_VERSION = 1;
+var ARTIFACT_LIMITS = {
+  bytes: 5 * 1024 * 1024,
+  engines: 7,
+  findingsPerEngine: 2e3,
+  pagesPerEngine: 200,
+  runsPerSide: 10,
+  /** 0b-3 amendment A2: preview-injection entries per engine part. */
+  previewInjectionsPerEngine: 10
+};
+var PREVIEW_INJECTIONS = [
+  {
+    name: "Netlify Drawer",
+    path: "/.netlify/scripts/cdp",
+    fix: "Netlify \u2192 Project configuration \u2192 Developer settings \u2192 Continuous deployment \u2192 Collaboration tools"
+  }
+];
+var PREVIEW_INJECTION_NAMES = new Set(PREVIEW_INJECTIONS.map((i) => i.name));
+var VERSION_STRING = /^[0-9][0-9A-Za-z.]{0,39}$/;
+var ENGINE_SET = new Set(ENGINES);
+
+// ../core/src/comment.ts
+var COMMENT_LIMIT = 65536;
+var COMMENT_BUDGET = COMMENT_LIMIT - 1e3;
+var INSERTED_ABOVE_LABEL = "Inserted above it (this PR)";
+
 // ../core/src/severity.ts
 var DEFAULT_SEVERITY = {
   performance: { critical: "critical", warning: "warning", info: "info" },
@@ -27528,13 +27631,6 @@ function mapSeverity(engine, ruleId, nativeSeverity, overrides = RULE_OVERRIDES)
 
 // ../core/src/fingerprint.ts
 var import_node_crypto = require("node:crypto");
-
-// ../core/src/finding.ts
-var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18n"];
-var FINDING_SCHEMA_VERSION = 1;
-var FINGERPRINT_VERSION = 2;
-
-// ../core/src/fingerprint.ts
 function fingerprintFinding(engine, fields) {
   const key = buildStableKey(engine, fields);
   return (0, import_node_crypto.createHash)("sha256").update(engine + "|" + key).digest("hex").slice(0, 16);
@@ -27638,26 +27734,8 @@ function adaptPerfFindings(findings, pageUrl) {
   return findings.map((f) => adaptPerfFinding(f, pageUrl));
 }
 
-// ../core/src/run.ts
-var ARTIFACT_SCHEMA_VERSION = 1;
-var ARTIFACT_LIMITS = {
-  bytes: 5 * 1024 * 1024,
-  engines: 7,
-  findingsPerEngine: 2e3,
-  pagesPerEngine: 200,
-  runsPerSide: 10,
-  /** 0b-3 amendment A2: preview-injection entries per engine part. */
-  previewInjectionsPerEngine: 10
-};
-var PREVIEW_INJECTIONS = [
-  {
-    name: "Netlify Drawer",
-    path: "/.netlify/scripts/cdp",
-    fix: "Netlify \u2192 Project configuration \u2192 Developer settings \u2192 Continuous deployment \u2192 Collaboration tools"
-  }
-];
-var PREVIEW_INJECTION_NAMES = new Set(PREVIEW_INJECTIONS.map((i) => i.name));
-var ENGINE_SET = new Set(ENGINES);
+// src/release.ts
+var SCANNER_RELEASE = "v1.7.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -29576,12 +29654,24 @@ function checkHeaders(headers, pageUrl) {
     });
   }
   const rp = h(headers, "referrer-policy");
-  if (!rp) {
+  const policies = /* @__PURE__ */ new Set([
+    "no-referrer",
+    "no-referrer-when-downgrade",
+    "same-origin",
+    "origin",
+    "strict-origin",
+    "origin-when-cross-origin",
+    "strict-origin-when-cross-origin",
+    "unsafe-url"
+  ]);
+  const effective = rp?.toLowerCase().split(",").map((v) => v.trim()).reverse().find((v) => policies.has(v));
+  const unsafe = effective === "unsafe-url" || effective === "no-referrer-when-downgrade";
+  if (!rp?.trim() || unsafe) {
     findings.push({
-      checkId: "missing-referrer-policy",
-      title: "Missing Referrer-Policy header",
-      description: "Without a Referrer-Policy, the full URL may be leaked to third-party sites.",
-      fix: "Add: Referrer-Policy: strict-origin-when-cross-origin",
+      checkId: unsafe ? "unsafe-referrer-policy" : "missing-referrer-policy",
+      title: unsafe ? "Referrer policy exposes URL paths across origins" : "Missing Referrer-Policy header",
+      description: unsafe ? `${effective} can send the path and query string to other origins.` : "The browser default determines how much referrer information is shared.",
+      fix: unsafe ? "Change it to: Referrer-Policy: strict-origin-when-cross-origin" : "Add: Referrer-Policy: strict-origin-when-cross-origin",
       severity: "low",
       kind: "cause",
       pageUrl,
@@ -29589,6 +29679,8 @@ function checkHeaders(headers, pageUrl) {
       owasp: "A05:2021 Security Misconfiguration",
       effort: "low",
       helpUrl: "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy",
+      // the header as served, so the comment shows what was found, not only what to set
+      ...unsafe && rp ? { currentValue: rp.trim().slice(0, 200) } : {},
       recommendedValue: "strict-origin-when-cross-origin"
     });
   }
@@ -30116,6 +30208,7 @@ var RULE_CONFIDENCE3 = {
   "weak-hsts-max-age": "likely",
   "missing-x-content-type-options": "likely",
   "missing-clickjacking-protection": "likely",
+  "unsafe-referrer-policy": "likely",
   "missing-referrer-policy": "likely",
   "missing-permissions-policy": "likely",
   "info-disclosure-server-version": "likely",
@@ -30736,7 +30829,7 @@ function externalCapFinding(count, pageUrl) {
     pageUrl,
     href: "",
     effort: "low",
-    helpUrl: "https://github.com/webperformancelearn/links-diagnosis-engine#caps",
+    helpUrl: "https://mergedelta.netlify.app/#/docs/faq?q=scan-caps",
     category: "external-cap"
   };
 }
@@ -31436,7 +31529,7 @@ function bandChecks(m, readFile2) {
       kind: "symptom",
       chunkName: "global",
       effort: "low",
-      helpUrl: "https://github.com/webperformancelearn/bundle-diagnosis-engine#caps",
+      helpUrl: "https://mergedelta.netlify.app/#/docs/faq?q=scan-caps",
       category: "size"
     });
   }
@@ -35580,6 +35673,15 @@ var majorOf = (version) => {
   const m = /^(\d+)\./.exec(version);
   return m === null ? null : Number(m[1]);
 };
+function runEnvironmentOf(lhr) {
+  if (lhr === null || typeof lhr !== "object") return void 0;
+  const r = lhr;
+  const ua = r.environment?.hostUserAgent;
+  const chrome = typeof ua === "string" ? /(?:HeadlessChrome|Chrome)\/([0-9][0-9.]{0,39})/.exec(ua)?.[1] : void 0;
+  const lighthouse = typeof r.lighthouseVersion === "string" ? r.lighthouseVersion : void 0;
+  if (chrome === void 0 || lighthouse === void 0 || !VERSION_STRING.test(chrome) || !VERSION_STRING.test(lighthouse)) return void 0;
+  return { chrome, lighthouse };
+}
 function lighthouseVersionOf(report) {
   const r = report;
   if (r === null || typeof r !== "object") return "";
@@ -35726,7 +35828,7 @@ Baseline scan of ${ctx.headSha.slice(0, 7)}. ${status}
       schemaVersion: ARTIFACT_SCHEMA_VERSION,
       findingSchemaVersion: FINDING_SCHEMA_VERSION,
       fingerprintVersion: FINGERPRINT_VERSION,
-      tool: { name: "shipguard", version: ctx.engineVersion },
+      tool: { name: "shipguard", version: ctx.engineVersion, release: SCANNER_RELEASE },
       run: {
         repository: ctx.repository,
         event: ctx.event,
@@ -35850,11 +35952,13 @@ ${inj.url}`, inj);
     const headCollected = collectRuns(headRuns.map((r) => r.lhr), prPageUrl);
     baseRuns.forEach((r, i) => {
       const v = runValues(r.lhr, basePageUrl);
-      measurements.push({ url: basePageUrl, side: "base", index: i, valid: v.valid, invalidReason: v.invalidReason, metrics: v.metrics, ...lcpBreakdownOfRun(r.lhr) });
+      const env = runEnvironmentOf(r.lhr);
+      measurements.push({ url: basePageUrl, side: "base", index: i, valid: v.valid, invalidReason: v.invalidReason, metrics: v.metrics, ...lcpBreakdownOfRun(r.lhr), ...env !== void 0 ? { environment: env } : {} });
     });
     headRuns.forEach((r, i) => {
       const v = runValues(r.lhr, prPageUrl);
-      measurements.push({ url: prPageUrl, side: "head", index: i, valid: v.valid, invalidReason: v.invalidReason, metrics: v.metrics, ...lcpBreakdownOfRun(r.lhr) });
+      const env = runEnvironmentOf(r.lhr);
+      measurements.push({ url: prPageUrl, side: "head", index: i, valid: v.valid, invalidReason: v.invalidReason, metrics: v.metrics, ...lcpBreakdownOfRun(r.lhr), ...env !== void 0 ? { environment: env } : {} });
     });
     const baseMajor = baseRuns.length > 0 ? majorOf(baseRuns[0].lighthouseVersion) : null;
     const headMajor = headRuns.length > 0 ? majorOf(headRuns[0].lighthouseVersion) : null;
@@ -35886,6 +35990,16 @@ ${inj.url}`, inj);
         head: validLhrs(headRuns, headCollected.failed).map((lhr) => causeSignalsOf(lhr, prPageUrl))
       }
     });
+    if (deps.domProbe !== void 0) {
+      for (const f of analysis.findings.filter((x) => x.ruleId === "layout-shift-added").slice(0, 2)) {
+        const selector = f.evidence.find((e) => e.kind === "element" && e.label !== INSERTED_ABOVE_LABEL)?.selector;
+        if (!selector) continue;
+        const [onBase, onHead] = await Promise.all([deps.domProbe.above(basePageUrl, selector), deps.domProbe.above(prPageUrl, selector)]);
+        for (const inserted of insertedAbove(onBase, onHead)) {
+          f.evidence = [...f.evidence, { kind: "element", label: INSERTED_ABOVE_LABEL, selector: inserted }];
+        }
+      }
+    }
     analyses.push({
       path: page.path,
       pageGroup: page.pageGroup,
@@ -35939,7 +36053,7 @@ ${inj.url}`, inj);
     schemaVersion: ARTIFACT_SCHEMA_VERSION,
     findingSchemaVersion: FINDING_SCHEMA_VERSION,
     fingerprintVersion: FINGERPRINT_VERSION,
-    tool: { name: "shipguard", version: ctx.engineVersion },
+    tool: { name: "shipguard", version: ctx.engineVersion, release: SCANNER_RELEASE },
     run: {
       repository: ctx.repository,
       event: ctx.event,
@@ -36123,7 +36237,7 @@ function buildBaselineArtifact(ctx, configHash) {
     schemaVersion: ARTIFACT_SCHEMA_VERSION,
     findingSchemaVersion: FINDING_SCHEMA_VERSION,
     fingerprintVersion: FINGERPRINT_VERSION,
-    tool: { name: "shipguard", version: ctx.engineVersion },
+    tool: { name: "shipguard", version: ctx.engineVersion, release: SCANNER_RELEASE },
     run: {
       repository: ctx.repository,
       event: ctx.event,
@@ -36165,7 +36279,7 @@ function engineSides(o) {
 
 // src/runAction.ts
 var MARKER = "<!-- perf-diagnosis -->";
-var COMMENT_LIMIT = 65e3;
+var COMMENT_LIMIT2 = 65e3;
 function fail(failReason) {
   return { ok: false, failReason, comment: null, summary: failReason };
 }
@@ -36275,6 +36389,9 @@ async function runAction(deps) {
         // lines the six areas never ran in the real action (only the tests called runEngines).
         ...deps.enginesDeps !== void 0 ? { enginesDeps: deps.enginesDeps } : {},
         ...deps.axePath !== void 0 ? { axePath: deps.axePath } : {},
+        // inserted-element evidence (insertionProbe.ts): forwarded like the engine deps, or it
+        // would only ever run in tests that call runScanMode directly
+        ...deps.domProbe !== void 0 ? { domProbe: deps.domProbe } : {},
         readBaselineMarker: deps.readBaselineMarker
       },
       deps.scanContext ?? {
@@ -36410,8 +36527,8 @@ ${sections[0].body}`
 
 ${s.body}`).join("\n\n---\n\n")
     ].join("\n");
-    while (kept.length > 1 && assemble(kept).length > COMMENT_LIMIT) kept.pop();
-    if (assemble(kept).length > COMMENT_LIMIT) {
+    while (kept.length > 1 && assemble(kept).length > COMMENT_LIMIT2) kept.pop();
+    if (assemble(kept).length > COMMENT_LIMIT2) {
       kept = kept.slice(0, -1).concat({ ...kept[kept.length - 1], body: truncateSection(kept[kept.length - 1].body) });
     }
     const cut = sections.length - kept.length;
@@ -36598,9 +36715,9 @@ function sectionBody(o) {
 }
 var TRUNCATED_NOTE = "_Comment truncated: it was too long for GitHub._";
 function truncateSection(section) {
-  if (section.length <= COMMENT_LIMIT - 200) return section;
-  const cut = section.lastIndexOf("\n", COMMENT_LIMIT - 200);
-  const head = cut > 0 ? section.slice(0, cut) : section.slice(0, COMMENT_LIMIT - 200);
+  if (section.length <= COMMENT_LIMIT2 - 200) return section;
+  const cut = section.lastIndexOf("\n", COMMENT_LIMIT2 - 200);
+  const head = cut > 0 ? section.slice(0, cut) : section.slice(0, COMMENT_LIMIT2 - 200);
   return `${head}
 
 ${TRUNCATED_NOTE}`;
@@ -36823,7 +36940,19 @@ async function main() {
       log: (msg) => core2.info(msg)
     };
   }
-  const result = await runAction(deps);
+  let probeBrowser = null;
+  deps.domProbe = browserProbe(() => {
+    probeBrowser ??= loadPlaywrightCore().chromium.launch({
+      channel: process.env.CHROME_PATH ? void 0 : "chrome",
+      executablePath: process.env.CHROME_PATH || void 0,
+      headless: true,
+      args: ["--no-sandbox", "--disable-dev-shm-usage"]
+    });
+    return probeBrowser;
+  }, (msg) => core2.info(msg));
+  const result = await runAction(deps).finally(async () => {
+    if (probeBrowser !== null) await (await probeBrowser.catch(() => null))?.close().catch(() => void 0);
+  });
   core2.setOutput("passed", String(result.ok));
   await core2.summary.addRaw(result.summary).write();
   if (!result.ok) {
