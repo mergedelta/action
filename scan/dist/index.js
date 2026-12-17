@@ -27735,7 +27735,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.7.0";
+var SCANNER_RELEASE = "v1.7.1";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -28075,6 +28075,9 @@ async function responseMeta(nav, page) {
   }
   return { status: typeof status === "number" ? status : null, headers, finalUrl: finalUrl && /^https?:/.test(finalUrl) ? finalUrl : null };
 }
+function isPageStatus(status) {
+  return status !== null && status >= 200 && status < 300;
+}
 async function loadRoutes(browser, routes, deps) {
   const context2 = await browser.newContext({
     userAgent: "MergeDelta/1.0",
@@ -28099,12 +28102,18 @@ async function loadRoutes(browser, routes, deps) {
     for (const route of routes) {
       const page = await context2.newPage();
       try {
-        const nav = await page.goto(route, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+        const nav = await page.goto(route.nav, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
         const meta = await responseMeta(nav, page);
+        if (!isPageStatus(meta.status)) {
+          deps.log(redactText(cleanReason(`route ${route.nav} returned ${meta.status === null ? "no HTTP status" : `HTTP ${meta.status}`}; not scanned`)));
+          failed.push({ url: route.id, success: false, failureReason: "http-error" });
+          await settleWithin(page.close());
+          continue;
+        }
         const html = await page.content();
         loaded.push({
-          url: route,
-          finalUrl: meta.finalUrl ?? route,
+          url: route.id,
+          finalUrl: meta.finalUrl ?? route.nav,
           status: meta.status,
           headers: meta.headers,
           html: html.length > HTML_CAP ? html.slice(0, HTML_CAP) : html,
@@ -28112,8 +28121,8 @@ async function loadRoutes(browser, routes, deps) {
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        deps.log(redactText(cleanReason(`route ${route} failed to load: ${msg}`)));
-        failed.push({ url: route, success: false, failureReason: "navigation" });
+        deps.log(redactText(cleanReason(`route ${route.nav} failed to load: ${msg}`)));
+        failed.push({ url: route.id, success: false, failureReason: "navigation" });
         await settleWithin(page.close());
       }
     }
@@ -28189,11 +28198,13 @@ async function runEnginesOnSide(entries, side, pages, failedPages, deps, budgetU
 }
 async function runEngines(registry, sides, config, deps, routePaths) {
   const log = safeLog(deps);
-  const join5 = (origin, path) => normaliseUrl(`${origin.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`);
+  const join5 = (origin, path) => {
+    const nav = `${origin.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
+    return { nav, id: normaliseUrl(nav) };
+  };
   const headRoutes = routePaths.map((p) => join5(sides.head.origin ?? "", p));
   const base = sides.base;
   const baseRoutes = base === null ? [] : routePaths.map((p) => join5(base.origin ?? "", p));
-  const normalisedRoutes = headRoutes;
   const budgetMs = (config.totalBudgetMinutes || DEFAULT_TOTAL_BUDGET_MINUTES) * 6e4;
   const budgetUntil = deps.now() + budgetMs;
   let headBrowser = null;
@@ -29497,6 +29508,7 @@ function withinMs(p, ms2) {
 function isSnapshot(d) {
   return typeof d === "object" && d !== null && Array.isArray(d.headings) && typeof d.meta === "object";
 }
+var CROSS_PAGE_UNIT = "seo:cross-page";
 var SEO_ENGINE_VERSION = "0.2.0";
 function seoEngine() {
   return {
@@ -29531,18 +29543,21 @@ function seoEngine() {
           pages.push({ url: page.url, success: false, failureReason: "crash" });
         }
       }
+      let crossPageFailed = false;
       if (!ctx.signal.aborted && pageDatas.length > 0) {
         try {
           const dups = [
             ...duplicateFindings(findDuplicateTitles(pageDatas)),
             ...duplicateFindings(findDuplicateMetaDescriptions(pageDatas))
           ];
-          findings.push(...toFindings2(dups, { engineVersion: SEO_ENGINE_VERSION }));
+          findings.push(...toFindings2(dups, { engineVersion: SEO_ENGINE_VERSION }).map((f) => ({ ...f, scanUnit: CROSS_PAGE_UNIT })));
         } catch (e) {
           ctx.log(`seo: cross-page duplicate check failed: ${e instanceof Error ? e.message : String(e)}`);
+          crossPageFailed = true;
         }
       }
       for (const failed of ctx.failedPages) pages.push({ ...failed });
+      if (crossPageFailed || ctx.signal.aborted || pages.some((p) => !p.success)) pages.push({ url: `unit:${CROSS_PAGE_UNIT}`, success: false, failureReason: "other" });
       return { pages, findings };
     }
   };

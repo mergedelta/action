@@ -25840,6 +25840,12 @@ function pageKeyOf(url) {
 function pageScannedThisPush(r, pagePath) {
   return r.headPages.some((p) => p.success && pageKeyOf(p.url) === pagePath);
 }
+var CROSS_PAGE_UNITS = {
+  "seo:cross-page": { engine: "seo", rules: ["duplicate-title", "duplicate-meta-description"] }
+};
+function crossPageIncomplete(r, engine, ruleId) {
+  return Object.entries(CROSS_PAGE_UNITS).some(([unit, u]) => u.engine === engine && u.rules.includes(ruleId) && r.headPages.some((p) => p.url === `unit:${unit}` && !p.success));
+}
 function currentDeltaOf(r, pagePath, metric) {
   if (r.engine !== "performance" || pagePath === null || metric === null) return null;
   const m = r.perfMetricDeltas?.[pagePath]?.[metric];
@@ -25913,6 +25919,10 @@ function pushDelta(previous, current, ctx) {
       }
       if (f.pagePath !== null && !pageScannedThisPush(r, f.pagePath)) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", `${f.pagePath} was not scanned on this push`));
+        continue;
+      }
+      if (crossPageIncomplete(r, prevEngine.engine, f.ruleId)) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", "not every page was scanned on this push, so this cross-page check was incomplete"));
         continue;
       }
       if (prevEngine.engine === "performance" && f.metric !== null && f.pagePath !== null && inconclusive.has(`${f.pagePath}\0${f.metric}`)) {
