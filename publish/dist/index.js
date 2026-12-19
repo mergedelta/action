@@ -25846,6 +25846,14 @@ var CROSS_PAGE_UNITS = {
 function crossPageIncomplete(r, engine, ruleId) {
   return Object.entries(CROSS_PAGE_UNITS).some(([unit, u]) => u.engine === engine && u.rules.includes(ruleId) && r.headPages.some((p) => p.url === `unit:${unit}` && !p.success));
 }
+function linkChecksIncomplete(r, f) {
+  if (r.engine !== "links") return false;
+  const unit = f.scanUnit;
+  if (unit === "internal-links" || unit === "external-links") {
+    return r.headPages.some((p) => !p.success && p.url === "unit:" + unit);
+  }
+  return /^(broken-link-|redirect-)/.test(f.ruleId) && r.headPages.some((p) => !p.success && (p.url === "unit:internal-links" || p.url === "unit:external-links"));
+}
 function currentDeltaOf(r, pagePath, metric) {
   if (r.engine !== "performance" || pagePath === null || metric === null) return null;
   const m = r.perfMetricDeltas?.[pagePath]?.[metric];
@@ -25923,6 +25931,10 @@ function pushDelta(previous, current, ctx) {
       }
       if (crossPageIncomplete(r, prevEngine.engine, f.ruleId)) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", "not every page was scanned on this push, so this cross-page check was incomplete"));
+        continue;
+      }
+      if (linkChecksIncomplete(r, f)) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", "not all link targets were checked on this push"));
         continue;
       }
       if (prevEngine.engine === "performance" && f.metric !== null && f.pagePath !== null && inconclusive.has(`${f.pagePath}\0${f.metric}`)) {
@@ -26585,7 +26597,13 @@ async function runPublish(ev, deps) {
     });
     results.push(engineResultOf(part.engine, part.engineVersion, "compared", toClassified(diff), part, baselineOf(artifact_, snapshot)));
   }
+  const identical = kind === "pr" && !unverified && await reviewIdenticalBuild(deps, results, trustedMergeBaseSha, headSha);
   const outcome = checkOutcome(results, { unverified });
+  if (identical) {
+    const note = "The PR and merge-base have identical Git trees. Review the lab change before attributing it to this PR.";
+    outcome.summary = note + " " + outcome.summary;
+    outcome.engines.find((e) => e.engine === "performance")?.reasons.push(note);
+  }
   if (blockingPolicy.note !== null && !unverified) {
     outcome.summary = `${outcome.summary} ${blockingPolicy.note}`;
   }
@@ -26983,6 +27001,21 @@ function engineResultOf(engine, engineVersion, status, findings, part, baseline)
     blockOn: ["critical"]
   };
 }
+async function reviewIdenticalBuild(deps, results, base, head) {
+  const perf = results.find((r) => r.engine === "performance");
+  if (!perf || perf.status !== "compared" || perf.baseline.mode !== "strict-paired" || !base || base !== perf.baseline.baseSha || !deps.github.treeOf) return false;
+  const blocking = perf.findings.filter((c) => isBlockingFinding(c, perf.blockOn, perf));
+  if (!blocking.length) return false;
+  try {
+    const [a, b] = await Promise.all([deps.github.treeOf(base), deps.github.treeOf(head)]);
+    if (!a || !/^[0-9a-f]{40}$/.test(a) || a !== b) return false;
+  } catch {
+    deps.log("Git tree comparison unavailable. Retaining the normal performance policy.");
+    return false;
+  }
+  for (const c of blocking) c.finding = { ...c.finding, confidence: "possible" };
+  return true;
+}
 function performanceResult(part, engineVersion, trustedMergeBase, blockingThresholds = {}) {
   const findings = part.headFindings.map((f) => ({
     classification: "new",
@@ -27233,6 +27266,10 @@ async function main() {
         } catch {
           return null;
         }
+      },
+      treeOf: async (sha) => {
+        const { data } = await octokit.rest.git.getCommit({ owner, repo, commit_sha: sha, request: { timeout: 5e3 } });
+        return data.sha === sha ? data.tree.sha : null;
       },
       mergeBaseOf: async (baseRef, sha) => {
         try {
