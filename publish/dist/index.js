@@ -24368,6 +24368,44 @@ function readArtifactZip(bytes, max2 = MAX_UNZIPPED_BYTES) {
   return new TextDecoder("utf-8", { fatal: true }).decode(data);
 }
 
+// src/bundleSummary.ts
+var delta = (before, after) => (after > before ? "+" : "") + (after - before) + " B";
+function bundleSummary(report, files, repo, sha) {
+  const { base, head, coverage: c } = report;
+  const lines = [
+    "",
+    "",
+    "<details>",
+    "<summary>Bundle \xB7 " + delta(base.gzip, head.gzip) + " gzip</summary>",
+    "",
+    "| Output | Base | PR | Change |",
+    "| --- | ---: | ---: | ---: |",
+    ...["gzip", "brotli", "raw"].map((k) => ["| " + k, base[k] + " B", head[k] + " B", delta(base[k], head[k]) + " |"].join(" | ")),
+    "",
+    "Largest chunk changes by gzip size",
+    ""
+  ];
+  for (const row of report.chunks.slice(0, 5)) {
+    lines.push("- `" + row.name + "` \xB7 " + delta(row.base.gzip, row.head.gzip));
+  }
+  lines.push("", "Mapped JS files (base \u2192 PR) \xB7 " + c.base + "/" + c.baseFiles + " \u2192 " + c.head + "/" + c.headFiles);
+  if (c.base !== c.baseFiles || c.head !== c.headFiles) {
+    lines.push("", "Incomplete map coverage. Module and dependency changes are unavailable.");
+  }
+  for (const [label, rows] of [["Modules", report.modules], ["Dependencies", report.dependencies]]) {
+    if (!rows.length) continue;
+    lines.push("", "**" + label + "** \xB7 estimated raw bytes from source maps", "");
+    for (const r of rows.slice(0, 5)) {
+      const file = label === "Modules" && r.head > 0 && files && files.length < 3e3 && files.find((f) => f.filename === r.name && ["added", "modified", "renamed"].includes(f.status));
+      const name = "`" + r.name + "`";
+      const link2 = file ? "[" + name + "](https://github.com/" + repo + "/blob/" + sha + "/" + file.filename.split("/").map(encodeURIComponent).join("/") + ")" : name;
+      lines.push("- " + link2 + " \xB7 " + delta(r.base, r.head));
+    }
+  }
+  lines.push("", "Sizes cover JS and CSS build output. Mapped bytes do not measure execution time.", "", "</details>", "");
+  return lines.join("\n");
+}
+
 // src/history.ts
 var SHA = /^[0-9a-f]{40}$/;
 async function walk(start, stopAt, limit, cache, fetchFrom) {
@@ -24427,6 +24465,106 @@ async function reportMainHistory(deps, token, branch, opts = {}) {
     deps.log(`MergeDelta history: not reported (${e instanceof Error ? e.message : String(e)}).`);
     return "failed";
   }
+}
+
+// ../core/src/redact.ts
+var TEXT_PATTERNS = [
+  // GitHub tokens: classic prefixes and fine-grained PATs (40+ alphanumeric_-)
+  ["github-token", /\b(?:ghp|gho|ghu|ghr|ghs|ghv)_[A-Za-z0-9]{16,}\b/g],
+  ["github-token", /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g],
+  // AWS access key ids (AKIA/ASIA + 16 upper alnum)
+  ["aws-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+  // Stripe secret / restricted keys
+  ["stripe-key", /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g],
+  // Slack tokens
+  ["slack-token", /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g],
+  // JWTs: three base64url segments, the first starting eyJ (decoded starts with '{"')
+  ["jwt", /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g],
+  // PEM private key blocks (BEGIN ... PRIVATE KEY ... END, DOTALL)
+  ["private-key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g],
+  // generic query/assignment secrets: password=…, secret=…, token=… (word boundary before)
+  ["secret", /\b(password|passwd|secret|token|apikey|api_key|access_key)\s*[=:]\s*([^\s&'"]{8,})/gi],
+  // URL userinfo: https://user:pass@host — the whole userinfo is the secret
+  ["userinfo", /\bhttps?:\/\/[A-Za-z0-9._~%-]+:[^\s@/]+@/g]
+];
+var NOT_SECRETS = [
+  // 40-hex git SHA (could match nothing above, kept as an explicit guard for query values)
+  /^[0-9a-f]{40}$/,
+  // CSS hash in a URL query, e.g. ?v=a1b2c3d4 (short hex)
+  /^[0-9a-f]{6,12}$/,
+  // UUIDs
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+];
+function looksLikeHash(value) {
+  const v = value.trim();
+  return NOT_SECRETS.some((re) => re.test(v));
+}
+function redactText(input) {
+  if (typeof input !== "string" || input === "") return input;
+  let out = input;
+  for (const [kind, re] of TEXT_PATTERNS) {
+    if (kind === "secret") {
+      out = out.replace(re, (m, key, value) => looksLikeHash(value) ? m : `${key}=[redacted:secret]`);
+    } else {
+      out = out.replace(re, `[redacted:${kind}]`);
+    }
+  }
+  return out;
+}
+function redactCookieEvidence(e) {
+  const label = `${e.label} ${e.value ?? ""} ${e.selector ?? ""}`.toLowerCase();
+  const raw = typeof e.value === "string" ? e.value : "";
+  const isCookie = /\bcookie\b/.test(label) || /^[^=;\s]{1,100}=[^;]*(?:;\s*[^=;\s]{1,100}=[^;]*)*$/.test(raw) && raw.includes(";");
+  if (!isCookie) return e;
+  const parts = raw.split(";").map((p) => p.trim()).filter((p) => p !== "");
+  const kept = parts.map((p) => {
+    const eq = p.indexOf("=");
+    if (eq === -1) return p;
+    const name = p.slice(0, eq).trim();
+    const value = p.slice(eq + 1).trim();
+    const flagLike = /^(path|domain|max-age|expires|samesite|version|priority|partitioned)$/i.test(name);
+    const valueIsPolicy = /^(strict|lax|none|\d+|[a-z0-9._-]{0,100}\.[a-z]{2,10}(\/[a-z0-9._-]{0,50})?)$/i.test(value);
+    return flagLike || valueIsPolicy ? p : `${name}=[redacted:cookie]`;
+  });
+  return { ...e, value: kept.join("; ") };
+}
+function redactHeaderEvidence(e) {
+  const label = `${e.label}`.toLowerCase();
+  if (!/\bheader\b/.test(label)) return e;
+  if (typeof e.value !== "string") return e;
+  return { ...e, value: redactText(e.value).slice(0, 300) };
+}
+function redactEvidence(e) {
+  const next = redactHeaderEvidence(redactCookieEvidence(e));
+  const value = typeof next.value === "string" ? redactText(next.value) : next.value;
+  const selector = next.selector !== void 0 ? redactText(next.selector) : void 0;
+  const url = next.url !== void 0 ? redactText(next.url) : void 0;
+  const label = redactText(next.label);
+  return { ...next, label, ...value !== next.value ? { value } : {}, ...selector !== void 0 ? { selector } : {}, ...url !== void 0 ? { url } : {} };
+}
+function redactFinding(f) {
+  return {
+    ...f,
+    title: redactText(f.title),
+    explanation: redactText(f.explanation),
+    ...f.fix !== void 0 ? { fix: redactText(f.fix) } : {},
+    evidence: f.evidence.map(redactEvidence)
+  };
+}
+function redactFindings(fs) {
+  return fs.map(redactFinding);
+}
+
+// ../core/src/bundleReport.ts
+var safeLabel = (name) => typeof name === "string" && name.length <= 160 && /^[a-zA-Z0-9_@-][a-zA-Z0-9_@./+-]*$/.test(name) && !name.includes("..") && !name.includes("//") && redactText(name) === name;
+function validBundleReport(value) {
+  const obj = (x, keys) => !!x && typeof x === "object" && !Array.isArray(x) && Object.keys(x).sort().join(" ") === keys;
+  const count = (x) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0 && x <= 3e8;
+  const size = (x) => obj(x, "brotli gzip raw") && Object.values(x).every(count);
+  const rows = (x, check) => Array.isArray(x) && x.length <= 12 && x.every((r) => obj(r, "base head name") && safeLabel(r.name) && check(r.base) && check(r.head));
+  if (!obj(value, "base chunks coverage dependencies head modules") || !size(value.base) || !size(value.head)) return false;
+  const c = value.coverage;
+  return obj(c, "base baseFiles head headFiles") && Object.values(c).every(count) && Number(c.base) <= Number(c.baseFiles) && Number(c.head) <= Number(c.headFiles) && rows(value.chunks, size) && rows(value.modules, count) && rows(value.dependencies, count);
 }
 
 // ../core/src/finding.ts
@@ -24585,9 +24723,9 @@ function isBlockingFinding(c, blockOn, r) {
     const m = f.metric;
     const threshold2 = r?.blockingThresholds?.[m];
     if (threshold2 !== void 0) {
-      const delta = deltaFor(r ?? {}, f, m);
-      if (delta === void 0) return false;
-      if (delta.headMedian - delta.baseMedian < threshold2) return false;
+      const delta2 = deltaFor(r ?? {}, f, m);
+      if (delta2 === void 0) return false;
+      if (delta2.headMedian - delta2.baseMedian < threshold2) return false;
     }
     return true;
   }
@@ -24832,7 +24970,10 @@ function checkEngine(part, at, errs) {
     errs.push({ path: at, message: "must be an object" });
     return;
   }
-  unknownKeys(part, ["engine", "engineVersion", "status", "headPages", "headFindings", "base", "failure", "skipReason", "environment", "perf"], at, errs);
+  unknownKeys(part, ["engine", "engineVersion", "status", "headPages", "headFindings", "base", "failure", "skipReason", "environment", "perf", "bundleReport"], at, errs);
+  if (part.bundleReport !== void 0 && (part.engine !== "bundle" || part.status !== "completed" || !validBundleReport(part.bundleReport))) {
+    errs.push({ path: at + ".bundleReport", message: "invalid bundle comparison" });
+  }
   if (typeof part.engineVersion !== "string" || part.engineVersion.length === 0 || part.engineVersion.length > 40) errs.push({ path: `${at}.engineVersion`, message: "1\u201340 chars" });
   if (!["completed", "scan-failed", "skipped"].includes(part.status)) errs.push({ path: `${at}.status`, message: "completed | scan-failed | skipped" });
   checkPages(part.headPages, `${at}.headPages`, errs);
@@ -25293,11 +25434,12 @@ var ENGINE_LABEL = {
 };
 var ICON = { critical: "\u{1F534}", warning: "\u{1F7E0}", info: "\u{1F535}" };
 var CHANGED_FILE_LABEL = "Changed in this PR (matched by file path)";
+var MAPPED_FILE_LABEL = "Mapped change in script";
 var SELECTOR_FILE_LABEL = "Possible contributor (matched selector in PR diff)";
 var INSERTED_ABOVE_LABEL = "Inserted above it (this PR)";
 var INSERTED_FILE_LABEL = "Possible contributor (inserted above the shifted element, matched in PR diff)";
 function isChangedFileLabel(label) {
-  return label === CHANGED_FILE_LABEL || label === SELECTOR_FILE_LABEL || label === INSERTED_FILE_LABEL;
+  return label === MAPPED_FILE_LABEL || label === CHANGED_FILE_LABEL || label === SELECTOR_FILE_LABEL || label === INSERTED_FILE_LABEL;
 }
 function esc(s, max2 = 300) {
   const t = s.replace(/[\r\n\t]+/g, " ").replace(/([\\`*_[\]])/g, "\\$1").replace(/\|/g, "\\|").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/@(?=[A-Za-z0-9_-])/g, "@\u200B");
@@ -25342,6 +25484,10 @@ function evidenceLine(e, ctx) {
     const blob = `https://github.com/${ctx.repository}/blob/${ctx.headSha}/${segments.map(encodeURIComponent).join("/")}`;
     if (e.label === CHANGED_FILE_LABEL && e.url === blob) {
       return `- **Changed in this PR:** ${link(e.path, blob)} (matched by file path)`;
+    }
+    if (e.label === MAPPED_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
+      const target = blob + "#L" + e.line;
+      if (e.url === target) return "- **Mapped change in script:** " + link(e.path + ":" + e.line, target) + " (added line in the source map, execution time unknown)";
     }
     if (e.label === SELECTOR_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
       const target = `${blob}#L${e.line}`;
@@ -25492,9 +25638,9 @@ var SINCE_PUSH_ORDER = {
   "unable-to-verify": 1,
   "verified-fixed": 2
 };
-function sinceLastPushSection(delta, reportUrl) {
-  if (delta.entries.length === 0) return "";
-  const sorted = [...delta.entries].sort(
+function sinceLastPushSection(delta2, reportUrl) {
+  if (delta2.entries.length === 0) return "";
+  const sorted = [...delta2.entries].sort(
     (a, b) => SINCE_PUSH_ORDER[a.status] - SINCE_PUSH_ORDER[b.status] || (SEV_RANK[a.severity] ?? 3) - (SEV_RANK[b.severity] ?? 3) || a.title.localeCompare(b.title)
   );
   const lines = sorted.map((e) => {
@@ -25504,14 +25650,14 @@ function sinceLastPushSection(delta, reportUrl) {
   });
   const shown = lines.slice(0, SINCE_PUSH_MAX_LINES);
   const more = lines.length - shown.length;
-  const heading = `### Since the last push (${code(delta.previousHeadSha.slice(0, 7), 7)})${delta.previousUnverified ? " (the last push was unverified)" : ""}`;
+  const heading = `### Since the last push (${code(delta2.previousHeadSha.slice(0, 7), 7)})${delta2.previousUnverified ? " (the last push was unverified)" : ""}`;
   const out = [heading, "", ...shown];
   if (more > 0) out.push(`- \u2026and ${more} more in the ${link("full report", reportUrl)}`);
   return out.join("\n");
 }
-function sinceLastPushSummaryLine(delta) {
-  if (delta.entries.length === 0) return null;
-  const n = (s) => delta.entries.filter((e) => e.status === s).length;
+function sinceLastPushSummaryLine(delta2) {
+  if (delta2.entries.length === 0) return null;
+  const n = (s) => delta2.entries.filter((e) => e.status === s).length;
   return `Since the last push: ${n("verified-fixed")} verified fixed, ${n("still-present")} still present, ${n("unable-to-verify")} unable to verify.`;
 }
 function baselineCell(r) {
@@ -26024,94 +26170,6 @@ function decideTrust(ev, gh, claim) {
   return { accept: true, kind: "pr", prNumber: pr.number, unverified: false, mayWriteSnapshot: false };
 }
 
-// ../core/src/redact.ts
-var TEXT_PATTERNS = [
-  // GitHub tokens: classic prefixes and fine-grained PATs (40+ alphanumeric_-)
-  ["github-token", /\b(?:ghp|gho|ghu|ghr|ghs|ghv)_[A-Za-z0-9]{16,}\b/g],
-  ["github-token", /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g],
-  // AWS access key ids (AKIA/ASIA + 16 upper alnum)
-  ["aws-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
-  // Stripe secret / restricted keys
-  ["stripe-key", /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/g],
-  // Slack tokens
-  ["slack-token", /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g],
-  // JWTs: three base64url segments, the first starting eyJ (decoded starts with '{"')
-  ["jwt", /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g],
-  // PEM private key blocks (BEGIN ... PRIVATE KEY ... END, DOTALL)
-  ["private-key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g],
-  // generic query/assignment secrets: password=…, secret=…, token=… (word boundary before)
-  ["secret", /\b(password|passwd|secret|token|apikey|api_key|access_key)\s*[=:]\s*([^\s&'"]{8,})/gi],
-  // URL userinfo: https://user:pass@host — the whole userinfo is the secret
-  ["userinfo", /\bhttps?:\/\/[A-Za-z0-9._~%-]+:[^\s@/]+@/g]
-];
-var NOT_SECRETS = [
-  // 40-hex git SHA (could match nothing above, kept as an explicit guard for query values)
-  /^[0-9a-f]{40}$/,
-  // CSS hash in a URL query, e.g. ?v=a1b2c3d4 (short hex)
-  /^[0-9a-f]{6,12}$/,
-  // UUIDs
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-];
-function looksLikeHash(value) {
-  const v = value.trim();
-  return NOT_SECRETS.some((re) => re.test(v));
-}
-function redactText(input) {
-  if (typeof input !== "string" || input === "") return input;
-  let out = input;
-  for (const [kind, re] of TEXT_PATTERNS) {
-    if (kind === "secret") {
-      out = out.replace(re, (m, key, value) => looksLikeHash(value) ? m : `${key}=[redacted:secret]`);
-    } else {
-      out = out.replace(re, `[redacted:${kind}]`);
-    }
-  }
-  return out;
-}
-function redactCookieEvidence(e) {
-  const label = `${e.label} ${e.value ?? ""} ${e.selector ?? ""}`.toLowerCase();
-  const raw = typeof e.value === "string" ? e.value : "";
-  const isCookie = /\bcookie\b/.test(label) || /^[^=;\s]{1,100}=[^;]*(?:;\s*[^=;\s]{1,100}=[^;]*)*$/.test(raw) && raw.includes(";");
-  if (!isCookie) return e;
-  const parts = raw.split(";").map((p) => p.trim()).filter((p) => p !== "");
-  const kept = parts.map((p) => {
-    const eq = p.indexOf("=");
-    if (eq === -1) return p;
-    const name = p.slice(0, eq).trim();
-    const value = p.slice(eq + 1).trim();
-    const flagLike = /^(path|domain|max-age|expires|samesite|version|priority|partitioned)$/i.test(name);
-    const valueIsPolicy = /^(strict|lax|none|\d+|[a-z0-9._-]{0,100}\.[a-z]{2,10}(\/[a-z0-9._-]{0,50})?)$/i.test(value);
-    return flagLike || valueIsPolicy ? p : `${name}=[redacted:cookie]`;
-  });
-  return { ...e, value: kept.join("; ") };
-}
-function redactHeaderEvidence(e) {
-  const label = `${e.label}`.toLowerCase();
-  if (!/\bheader\b/.test(label)) return e;
-  if (typeof e.value !== "string") return e;
-  return { ...e, value: redactText(e.value).slice(0, 300) };
-}
-function redactEvidence(e) {
-  const next = redactHeaderEvidence(redactCookieEvidence(e));
-  const value = typeof next.value === "string" ? redactText(next.value) : next.value;
-  const selector = next.selector !== void 0 ? redactText(next.selector) : void 0;
-  const url = next.url !== void 0 ? redactText(next.url) : void 0;
-  const label = redactText(next.label);
-  return { ...next, label, ...value !== next.value ? { value } : {}, ...selector !== void 0 ? { selector } : {}, ...url !== void 0 ? { url } : {} };
-}
-function redactFinding(f) {
-  return {
-    ...f,
-    title: redactText(f.title),
-    explanation: redactText(f.explanation),
-    ...f.fix !== void 0 ? { fix: redactText(f.fix) } : {},
-    evidence: f.evidence.map(redactEvidence)
-  };
-}
-function redactFindings(fs) {
-  return fs.map(redactFinding);
-}
-
 // ../core/src/measure.ts
 var LAB_METRICS = ["LCP", "FCP", "TBT", "CLS", "SI", "TTFB"];
 var ABS_MIN = { LCP: 100, FCP: 100, TBT: 50, CLS: 0.02, SI: 150, TTFB: 50 };
@@ -26474,10 +26532,16 @@ async function runPublish(ev, deps) {
   const validated = validateArtifact(raw);
   if (!validated.ok) return rejectedRun(ev, deps, claimedPr, `artifact invalid: ${validated.errors[0]?.path ?? ""} ${validated.errors[0]?.message ?? ""}`);
   const artifact_ = validated.artifact;
+  const mapped = /* @__PURE__ */ new Map();
   for (const part of artifact_.engines) {
     for (const findings of [part.headFindings, part.base?.findings ?? []]) {
       for (const finding of findings) {
-        finding.evidence = finding.evidence.filter((e) => !isChangedFileLabel(e.label));
+        const hints = finding.evidence.filter((e) => e.label === "Mapped source candidate");
+        finding.evidence = finding.evidence.filter((e) => !isChangedFileLabel(e.label) && e.label !== "Mapped source candidate");
+        const hint = hints[0];
+        if (part.engine === "performance" && findings === part.headFindings && part.base?.mode === "strict-paired" && hints.length === 1 && hint?.kind === "file" && safeLabel(hint.path) && hint.line && Number.isSafeInteger(hint.line) && hint.line > 0) {
+          mapped.set(finding.fingerprint, { path: hint.path, line: hint.line });
+        }
       }
     }
   }
@@ -26609,11 +26673,31 @@ async function runPublish(ev, deps) {
   }
   if (kind === "pr" && claimedPr !== null && !unverified) {
     linkCausesToChangedFiles(results, changedFiles, ev.repository.full_name, headSha);
+    if (trustedMergeBaseSha && artifact_.run.mergeBaseSha === trustedMergeBaseSha && artifact_.engines.find((e) => e.engine === "performance")?.base?.sha === trustedMergeBaseSha && changedFiles && changedFiles.length < 3e3 && mapped.size) {
+      for (const r of results) {
+        if (r.engine !== "performance") continue;
+        for (const c of r.findings) {
+          const f = c.finding;
+          if (f.kind !== "cause" || !["new", "worsened"].includes(c.classification) || !/^(long-task-added|render-blocking-script-added):\//.test(f.id) || !FILE_LINK_RULES.has(f.ruleId)) continue;
+          const hint = mapped.get(f.fingerprint);
+          if (!hint) continue;
+          const file = changedFiles.find((x) => x.filename === hint.path && ["added", "modified", "renamed"].includes(x.status));
+          if (!file?.patch || !addedLines(file.patch).some((l) => l.line === hint.line)) continue;
+          const blob = "https://github.com/" + ev.repository.full_name + "/blob/" + headSha + "/";
+          f.evidence.push({
+            kind: "file",
+            label: MAPPED_FILE_LABEL,
+            ...hint,
+            url: blob + hint.path.split("/").map(encodeURIComponent).join("/") + "#L" + hint.line
+          });
+        }
+      }
+    }
   }
-  let delta = null;
+  let delta2 = null;
   const previousPush = context2.previousPush ?? null;
   if (kind === "pr" && previousPush !== null && previousPush.engines.some((e) => e.findings.length > 0)) {
-    delta = pushDelta(previousPush, results, {
+    delta2 = pushDelta(previousPush, results, {
       mergeBaseSha: trustedMergeBaseSha,
       fingerprintVersion: artifact_.fingerprintVersion,
       unverified,
@@ -26626,17 +26710,23 @@ async function runPublish(ev, deps) {
       baselineMode: results.find((r) => r.engine === "performance")?.baseline.mode ?? null
     });
   }
-  const comment = renderComment(results, outcome, {
+  const bundlePart = artifact_.engines.find((e) => e.engine === "bundle");
+  const bundleReport = !unverified && kind === "pr" && trustedMergeBaseSha && bundlePart?.base?.mode === "in-job-merge-base" && bundlePart.base.sha === trustedMergeBaseSha && artifact_.run.mergeBaseSha === trustedMergeBaseSha && results.some((r) => r.engine === "bundle" && r.status === "compared") ? bundlePart.bundleReport : void 0;
+  let comment = renderComment(results, outcome, {
     repository: ev.repository.full_name,
     headSha,
     runUrl: ev.runUrl,
     lessonBaseUrl: ev.lessonBaseUrl,
     unverified,
-    ...delta !== null && delta.entries.length > 0 ? { sincePreviousPush: delta } : {}
+    ...delta2 !== null && delta2.entries.length > 0 ? { sincePreviousPush: delta2 } : {}
   });
+  if (bundleReport) {
+    const details = bundleSummary(bundleReport, changedFiles, ev.repository.full_name, headSha);
+    if (comment.length + details.length <= 65536) comment += details;
+  }
   let commentAction = "none";
-  const check = checkRunOutput(results, outcome, unverified, delta ?? void 0);
-  const storedDelta = delta === null ? null : boundedPushDelta(delta);
+  const check = checkRunOutput(results, outcome, unverified, delta2 ?? void 0);
+  const storedDelta = delta2 === null ? null : boundedPushDelta(delta2);
   const runBody = {
     headSha,
     runId,
@@ -26658,6 +26748,7 @@ async function runPublish(ev, deps) {
       const o = outcome.engines.find((e) => e.engine === r.engine);
       return {
         engine: r.engine,
+        ...r.engine === "bundle" && bundleReport ? { bundleReport } : {},
         status: r.status,
         state: o.state,
         maturity: o.maturity,
@@ -27138,10 +27229,10 @@ function inconclusiveMetricsOf(part) {
   }
   return out;
 }
-function boundedPushDelta(delta) {
-  const entries = delta.entries.slice(0, 500);
-  const newSincePrevious = delta.newSincePrevious.slice(0, 500);
-  const stored = { ...delta, entries, newSincePrevious };
+function boundedPushDelta(delta2) {
+  const entries = delta2.entries.slice(0, 500);
+  const newSincePrevious = delta2.newSincePrevious.slice(0, 500);
+  const stored = { ...delta2, entries, newSincePrevious };
   const encoder = new TextEncoder();
   while (encoder.encode(JSON.stringify(stored)).byteLength > 56 * 1024) {
     if (newSincePrevious.length > 0) newSincePrevious.pop();
