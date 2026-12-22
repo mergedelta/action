@@ -24783,9 +24783,9 @@ var require_p_limit = __commonJS({
 // src/main.ts
 var core2 = __toESM(require_core());
 var github = __toESM(require_github());
-var import_promises2 = require("node:fs/promises");
 var import_promises3 = require("node:fs/promises");
-var import_node_path7 = require("node:path");
+var import_promises4 = require("node:fs/promises");
+var import_node_path8 = require("node:path");
 
 // src/engines/runtime.ts
 var import_node_module = require("node:module");
@@ -24874,9 +24874,8 @@ function browserProbe(getBrowser, log, settleMs = 1500) {
 }
 
 // src/main.ts
-var import_node_child_process3 = require("node:child_process");
-var import_node_os = require("node:os");
-var import_node_path8 = require("node:path");
+var import_node_child_process4 = require("node:child_process");
+var import_node_path9 = require("node:path");
 
 // ../../src/config/parseConfig.ts
 var MAX_PAGES = 20;
@@ -25616,16 +25615,33 @@ function samePage(a, b) {
     return false;
   }
 }
+function erroredDocumentStatus(runtimeError) {
+  if (runtimeError?.code !== "ERRORED_DOCUMENT_REQUEST" || typeof runtimeError.message !== "string") return void 0;
+  const m = /\(Status code: (\d{3})\)/.exec(runtimeError.message);
+  const n2 = m === null ? NaN : Number(m[1]);
+  return n2 >= 400 && n2 <= 599 ? n2 : void 0;
+}
 function readRun(report, expectedUrl) {
   const r = report;
   if (!r || typeof r !== "object") return { valid: false, invalidReason: "runtime-error", metrics: {} };
-  if (r.runtimeError && (r.runtimeError.code || r.runtimeError.message)) return { valid: false, invalidReason: "runtime-error", metrics: {} };
+  if (r.runtimeError && (r.runtimeError.code || r.runtimeError.message)) {
+    const status = erroredDocumentStatus(r.runtimeError);
+    if (status !== void 0) {
+      const finalUrl2 = r.finalDisplayedUrl ?? r.finalUrl ?? r.mainDocumentUrl ?? "";
+      if (!samePage(finalUrl2, expectedUrl)) return { valid: false, invalidReason: "wrong-url", metrics: {} };
+      return { valid: false, invalidReason: "http-status", httpStatus: status, metrics: {} };
+    }
+    return { valid: false, invalidReason: "runtime-error", metrics: {} };
+  }
   const finalUrl = r.finalDisplayedUrl ?? r.finalUrl ?? "";
   if (!samePage(finalUrl, expectedUrl)) return { valid: false, invalidReason: "wrong-url", metrics: {} };
   const items = r.audits?.["network-requests"]?.details?.items ?? [];
   const docs = items.filter((i) => i?.resourceType === "Document" && samePage(String(i.url ?? ""), finalUrl));
   const doc = docs.find((i) => String(i.url) === finalUrl) ?? docs[docs.length - 1];
-  if (doc && !(doc.statusCode >= 200 && doc.statusCode < 300)) return { valid: false, invalidReason: "http-status", metrics: {} };
+  if (doc && !(doc.statusCode >= 200 && doc.statusCode < 300)) {
+    const status = Number.isInteger(doc.statusCode) && doc.statusCode >= 100 && doc.statusCode <= 599 ? doc.statusCode : void 0;
+    return { valid: false, invalidReason: "http-status", ...status !== void 0 ? { httpStatus: status } : {}, metrics: {} };
+  }
   const metrics = {};
   for (const m of LAB_METRICS) {
     const v = r.audits?.[AUDIT[m]]?.numericValue;
@@ -28159,7 +28175,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.9.0";
+var SCANNER_RELEASE = "v1.9.1";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -28599,13 +28615,13 @@ async function runEnginesOnSide(entries, side, pages, failedPages, deps, budgetU
 }
 async function runEngines(registry, sides, config, deps, routePaths) {
   const log = safeLog(deps);
-  const join7 = (origin, path) => {
+  const join8 = (origin, path) => {
     const nav = `${origin.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
     return { nav, id: normaliseUrl(nav) };
   };
-  const headRoutes = routePaths.map((p) => join7(sides.head.origin ?? "", p));
+  const headRoutes = routePaths.map((p) => join8(sides.head.origin ?? "", p));
   const base = sides.base;
-  const baseRoutes = base === null ? [] : routePaths.map((p) => join7(base.origin ?? "", p));
+  const baseRoutes = base === null ? [] : routePaths.map((p) => join8(base.origin ?? "", p));
   const budgetMs = (config.totalBudgetMinutes || DEFAULT_TOTAL_BUDGET_MINUTES) * 6e4;
   const budgetUntil = deps.now() + budgetMs;
   let headBrowser = null;
@@ -31823,7 +31839,7 @@ function bandSeverity(gzipBytes, budgetKb) {
   if (kbSize > budgetKb) return "warning";
   return null;
 }
-function bandChecks(m, readFile2) {
+function bandChecks(m, readFile3) {
   const findings = [];
   const byChunk = /* @__PURE__ */ new Map();
   for (const f of m.files) {
@@ -31920,7 +31936,7 @@ function bandChecks(m, readFile2) {
   }
   for (const f of m.files) {
     if (f.kind !== "js") continue;
-    const buf = readFile2(f.path);
+    const buf = readFile3(f.path);
     if (buf === null) continue;
     const head = buf.subarray(0, 512 * 1024).toString("utf-8");
     for (const { re, label: label2 } of DEV_MARKERS) {
@@ -36106,6 +36122,17 @@ function runEnvironmentOf(lhr) {
   if (chrome === void 0 || lighthouse === void 0 || !VERSION_STRING.test(chrome) || !VERSION_STRING.test(lighthouse)) return void 0;
   return { chrome, lighthouse };
 }
+var ABSENT_STATUSES = /* @__PURE__ */ new Set([404, 410]);
+function absentStatusOf(runs, url, plannedRuns) {
+  if (runs.length === 0 || runs.length !== plannedRuns) return null;
+  let status = null;
+  for (const r of runs) {
+    const v = readRun(r.lhr, url);
+    if (v.valid || v.invalidReason !== "http-status" || v.httpStatus === void 0 || !ABSENT_STATUSES.has(v.httpStatus)) return null;
+    status = v.httpStatus;
+  }
+  return status;
+}
 function lighthouseVersionOf(report) {
   const r = report;
   if (r === null || typeof r !== "object") return "";
@@ -36345,6 +36372,7 @@ ${reason}
   const measurements = [];
   const headPages = [];
   const basePages = [];
+  const oneSided = [];
   const headFindings = [];
   const budgets = [];
   const analyses = [];
@@ -36387,8 +36415,10 @@ ${inj.url}`, inj);
     const baseMajor = baseRuns.length > 0 ? majorOf(baseRuns[0].lighthouseVersion) : null;
     const headMajor = headRuns.length > 0 ? majorOf(headRuns[0].lighthouseVersion) : null;
     const versionsMatch = baseMajor !== null && headMajor !== null && baseMajor === headMajor;
-    headPages.push({ url: prPageUrl, success: headCollected.runs.length > 0 });
-    basePages.push({ url: basePageUrl, success: baseCollected.runs.length > 0 });
+    const baseAbsent = baseCollected.runs.length === 0 && headCollected.runs.length > 0 ? absentStatusOf(baseRuns, basePageUrl, config.runs) : null;
+    const headAbsent = headCollected.runs.length === 0 && baseCollected.runs.length > 0 ? absentStatusOf(headRuns, prPageUrl, config.runs) : null;
+    headPages.push({ url: prPageUrl, success: headCollected.runs.length > 0, ...headAbsent !== null ? { httpStatus: headAbsent } : {} });
+    basePages.push({ url: basePageUrl, success: baseCollected.runs.length > 0, ...baseAbsent !== null ? { httpStatus: baseAbsent } : {} });
     if (!versionsMatch && baseRuns.length > 0 && headRuns.length > 0) {
       if (baseMajor !== null && headMajor !== null) {
         deps.log(`Lighthouse major versions differ (base ${baseRuns[0].lighthouseVersion}, head ${headRuns[0].lighthouseVersion}): engine part scan-failed.`);
@@ -36397,6 +36427,11 @@ ${inj.url}`, inj);
         deps.log("A Lighthouse major version could not be determined: engine part scan-failed.");
       }
       analyses.push({ path: page.path, pageGroup: page.pageGroup, analysis: null, baseObs: [], prObs: [] });
+      continue;
+    }
+    if (baseAbsent !== null || headAbsent !== null) {
+      deps.log(`${page.path}: ${baseAbsent !== null ? `not on the base (HTTP ${baseAbsent}), added by this PR` : `not on the PR head (HTTP ${headAbsent})`}; not compared.`);
+      oneSided.push(page.path);
       continue;
     }
     if (baseCollected.runs.length === 0 || headCollected.runs.length === 0) {
@@ -36432,7 +36467,7 @@ ${inj.url}`, inj);
       prObs: medianObservations(headCollected.runs, page.pageGroup)
     });
   }
-  const anyPageNotCompared = analyses.some((a) => a.analysis === null);
+  const anyPageNotCompared = analyses.some((a) => a.analysis === null) || analyses.length === 0;
   if (!anyPageNotCompared) {
     for (const a of analyses) {
       headFindings.push(...adaptPerfFindings(a.analysis.findings, joinUrl(prUrl, a.path)));
@@ -36495,7 +36530,7 @@ ${inj.url}`, inj);
         engineVersion: ctx.engineVersion,
         status: anyPageNotCompared ? "scan-failed" : "completed",
         ...lighthouseVersionMismatch ? { failure: { reason: "browser-mismatch" } } : {},
-        headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: "navigation" } })),
+        headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: p.httpStatus !== void 0 ? "http-error" : "navigation" } })),
         headFindings,
         base: {
           mode: strictMode ? "strict-paired" : "production-paired",
@@ -36503,7 +36538,7 @@ ${inj.url}`, inj);
           // production: only a real commit SHA, anything else (a 404 page, an empty body) is "unknown"
           sha: strictMode ? strict.baseSha : deploymentVerified ? ctx.baseVersionMarker : null,
           deploymentVerified,
-          pages: basePages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: "navigation" } })),
+          pages: basePages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: p.httpStatus !== void 0 ? "http-error" : "navigation" } })),
           findings: []
           // the base side's findings live in the stored snapshot, not here
         },
@@ -36587,7 +36622,9 @@ ${reason}
     summary: `## MergeDelta scan
 
 Scan artifact written (${artifact.engines[0].headFindings.length} performance findings, ${measurements.length} measured runs).
-`
+${oneSided.length > 0 ? `
+On one side only, not compared: ${oneSided.join(", ")}.
+` : ""}`
   };
 }
 function unwrapLhr2(report) {
@@ -37218,6 +37255,83 @@ async function buildScanContext(ctx, env, baseUrl, versionPath, helpers) {
   };
 }
 
+// src/lighthouseCli.ts
+var import_node_child_process3 = require("node:child_process");
+var import_promises2 = require("node:fs/promises");
+var import_node_os = require("node:os");
+var import_node_path7 = require("node:path");
+var LIGHTHOUSE_VERSION = "13.6.0";
+function lighthouseArgs(url, formFactor, outPath) {
+  const args = [
+    "--yes",
+    `lighthouse@${LIGHTHOUSE_VERSION}`,
+    url,
+    "--output=json",
+    `--output-path=${outPath}`,
+    "--save-assets",
+    "--locale=en-US",
+    "--chrome-flags=--headless=new --no-sandbox",
+    "--only-categories=performance"
+  ];
+  if (formFactor === "desktop") args.push("--preset=desktop");
+  return args;
+}
+function reportAfterFailedExit(raw) {
+  if (raw === null) return null;
+  let lhr;
+  try {
+    lhr = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const code = lhr?.runtimeError?.code;
+  return typeof code === "string" && code.length > 0 ? lhr : null;
+}
+async function runLighthouse(url, formFactor) {
+  const dir = await (0, import_promises2.mkdtemp)((0, import_node_path7.join)((0, import_node_os.tmpdir)(), "perf-diagnosis-"));
+  const outPath = (0, import_node_path7.join)(dir, "report.json");
+  const tracePath = (0, import_node_path7.join)(dir, "report-0.trace.json");
+  try {
+    const exit = await new Promise((resolve2, reject) => {
+      const child = (0, import_node_child_process3.spawn)("npx", lighthouseArgs(url, formFactor, outPath), { stdio: ["ignore", "ignore", "pipe"] });
+      let errTail = "";
+      child.stderr?.on("data", (chunk) => {
+        errTail = (errTail + chunk.toString("utf8")).slice(-2048);
+      });
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`Lighthouse timed out after 120 s on ${url}.`));
+      }, 12e4);
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve2({ code, errTail });
+      });
+    });
+    if (exit.code !== 0) {
+      const raw = await (0, import_promises2.readFile)(outPath, "utf8").catch(() => null);
+      const lhr2 = reportAfterFailedExit(raw);
+      if (lhr2 === null) throw new Error(`Lighthouse exited with code ${exit.code} on ${url}.
+${exit.errTail.trim()}`);
+      return { lhr: lhr2, trace: null };
+    }
+    const lhr = JSON.parse(await (0, import_promises2.readFile)(outPath, "utf8"));
+    let trace = null;
+    try {
+      trace = JSON.parse(await (0, import_promises2.readFile)(tracePath, "utf8"));
+    } catch {
+      trace = null;
+    }
+    return { lhr, trace };
+  } finally {
+    await (0, import_promises2.rm)(dir, { recursive: true, force: true }).catch(() => {
+    });
+  }
+}
+
 // src/main.ts
 async function main() {
   const context2 = github.context;
@@ -37234,23 +37348,23 @@ async function main() {
   const octokit = github.getOctokit(core2.getInput("github-token"));
   const issueNumber = context2.payload.pull_request?.number ?? 0;
   const { owner, repo } = context2.repo;
-  const workspace = (0, import_node_path8.resolve)(process.env.GITHUB_WORKSPACE ?? process.cwd());
+  const workspace = (0, import_node_path9.resolve)(process.env.GITHUB_WORKSPACE ?? process.cwd());
   const readInWorkspace = async (p) => {
-    const abs = (0, import_node_path8.resolve)(workspace, p);
-    if (abs !== workspace && !abs.startsWith(workspace + import_node_path8.sep)) return null;
+    const abs = (0, import_node_path9.resolve)(workspace, p);
+    if (abs !== workspace && !abs.startsWith(workspace + import_node_path9.sep)) return null;
     try {
-      return await (0, import_promises2.readFile)(abs, "utf8");
+      return await (0, import_promises3.readFile)(abs, "utf8");
     } catch {
       return null;
     }
   };
   const writeInWorkspace = async (p, text) => {
-    const abs = (0, import_node_path8.resolve)(workspace, p);
-    if (abs !== workspace && !abs.startsWith(workspace + import_node_path8.sep)) {
+    const abs = (0, import_node_path9.resolve)(workspace, p);
+    if (abs !== workspace && !abs.startsWith(workspace + import_node_path9.sep)) {
       throw new Error("refusing to write outside the workspace");
     }
-    await (0, import_promises2.mkdir)((0, import_node_path7.dirname)(abs), { recursive: true });
-    await (0, import_promises2.writeFile)(abs, text, "utf8");
+    await (0, import_promises3.mkdir)((0, import_node_path8.dirname)(abs), { recursive: true });
+    await (0, import_promises3.writeFile)(abs, text, "utf8");
   };
   const deps = {
     getInput: (name) => core2.getInput(name),
@@ -37345,7 +37459,7 @@ async function main() {
         return os !== void 0 && ver !== void 0 ? `${os}/${ver}` : null;
       }
     };
-    deps.axePath = (0, import_node_path8.join)(bundleDir(), "axe.min.js");
+    deps.axePath = (0, import_node_path9.join)(bundleDir(), "axe.min.js");
     deps.localBuildDeps = {
       runCommand: runShellCommand,
       addWorktree: async (dir, sha) => {
@@ -37359,7 +37473,7 @@ async function main() {
       removeWorktree: async (dir) => {
         await git(workspace, ["worktree", "remove", "--force", dir]).catch(() => {
         });
-        await (0, import_promises3.rm)(dir, { recursive: true, force: true }).catch(() => {
+        await (0, import_promises4.rm)(dir, { recursive: true, force: true }).catch(() => {
         });
       },
       startStaticServer,
@@ -37389,7 +37503,7 @@ async function main() {
 }
 async function gitMergeBase(cwd, a, b) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process3.spawn)("git", ["merge-base", a, b], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const child = (0, import_node_child_process4.spawn)("git", ["merge-base", a, b], { cwd, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout?.on("data", (c) => {
       out += c.toString("utf8");
@@ -37407,60 +37521,10 @@ async function fetchText(url) {
     return null;
   }
 }
-async function runLighthouse(url, formFactor) {
-  const dir = await (0, import_promises3.mkdtemp)((0, import_node_path8.join)((0, import_node_os.tmpdir)(), "perf-diagnosis-"));
-  const outPath = (0, import_node_path8.join)(dir, "report.json");
-  const tracePath = (0, import_node_path8.join)(dir, "report-0.trace.json");
-  const args = [
-    "--yes",
-    "lighthouse@13.6.0",
-    url,
-    "--output=json",
-    `--output-path=${outPath}`,
-    "--save-assets",
-    "--chrome-flags=--headless=new --no-sandbox",
-    "--only-categories=performance"
-  ];
-  if (formFactor === "desktop") args.push("--preset=desktop");
-  try {
-    await new Promise((resolve2, reject) => {
-      const child = (0, import_node_child_process3.spawn)("npx", args, { stdio: ["ignore", "ignore", "pipe"] });
-      let errTail = "";
-      child.stderr?.on("data", (chunk) => {
-        errTail = (errTail + chunk.toString("utf8")).slice(-2048);
-      });
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`Lighthouse timed out after 120 s on ${url}.`));
-      }, 12e4);
-      child.on("error", (e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        if (code !== 0) reject(new Error(`Lighthouse exited with code ${code} on ${url}.
-${errTail.trim()}`));
-        else resolve2();
-      });
-    });
-    const lhr = JSON.parse(await (0, import_promises3.readFile)(outPath, "utf8"));
-    let trace = null;
-    try {
-      trace = JSON.parse(await (0, import_promises3.readFile)(tracePath, "utf8"));
-    } catch {
-      trace = null;
-    }
-    return { lhr, trace };
-  } finally {
-    await (0, import_promises3.rm)(dir, { recursive: true, force: true }).catch(() => {
-    });
-  }
-}
 main().catch((e) => core2.setFailed(e instanceof Error ? e.message : String(e)));
 function runShellCommand(opts) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process3.spawn)("bash", ["-lc", opts.command], {
+    const child = (0, import_node_child_process4.spawn)("bash", ["-lc", opts.command], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -37495,7 +37559,7 @@ function runShellCommand(opts) {
 }
 function git(cwd, args) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process3.spawn)("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const child = (0, import_node_child_process4.spawn)("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout?.on("data", (c) => {
       out += c.toString("utf8");
@@ -37518,7 +37582,7 @@ async function freePort() {
 }
 function startCommandReal(opts) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process3.spawn)("bash", ["-lc", opts.command], {
+    const child = (0, import_node_child_process4.spawn)("bash", ["-lc", opts.command], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env, PORT: String(opts.port) },
       stdio: ["ignore", "ignore", "ignore"],
