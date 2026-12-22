@@ -4070,14 +4070,14 @@ var require_util2 = __commonJS({
               `'next' called on an object that does not implement interface ${name} Iterator.`
             );
           }
-          const { index, kind: kind2, target } = object;
+          const { index: index2, kind: kind2, target } = object;
           const values2 = target();
           const len = values2.length;
-          if (index >= len) {
+          if (index2 >= len) {
             return { value: void 0, done: true };
           }
-          const pair = values2[index];
-          object.index = index + 1;
+          const pair = values2[index2];
+          object.index = index2 + 1;
           return iteratorResult(pair, kind2);
         },
         // The class string of an iterator prototype object for a given interface is the
@@ -4509,10 +4509,10 @@ var require_webidl = __commonJS({
     };
     webidl.converters.ByteString = function(V) {
       const x = webidl.converters.DOMString(V);
-      for (let index = 0; index < x.length; index++) {
-        if (x.charCodeAt(index) > 255) {
+      for (let index2 = 0; index2 < x.length; index2++) {
+        if (x.charCodeAt(index2) > 255) {
           throw new TypeError(
-            `Cannot convert argument to a ByteString because the character at index ${index} has a value of ${x.charCodeAt(index)} which is greater than 255.`
+            `Cannot convert argument to a ByteString because the character at index ${index2} has a value of ${x.charCodeAt(index2)} which is greater than 255.`
           );
         }
       }
@@ -10356,8 +10356,8 @@ var require_mock_utils = __commonJS({
     function buildHeadersFromArray(headers) {
       const clone = headers.slice();
       const entries = [];
-      for (let index = 0; index < clone.length; index += 2) {
-        entries.push([clone[index], clone[index + 1]]);
+      for (let index2 = 0; index2 < clone.length; index2 += 2) {
+        entries.push([clone[index2], clone[index2 + 1]]);
       }
       return Object.fromEntries(entries);
     }
@@ -10439,14 +10439,14 @@ var require_mock_utils = __commonJS({
       return newMockDispatch;
     }
     function deleteMockDispatch(mockDispatches, key) {
-      const index = mockDispatches.findIndex((dispatch) => {
+      const index2 = mockDispatches.findIndex((dispatch) => {
         if (!dispatch.consumed) {
           return false;
         }
         return matchKey(dispatch, key);
       });
-      if (index !== -1) {
-        mockDispatches.splice(index, 1);
+      if (index2 !== -1) {
+        mockDispatches.splice(index2, 1);
       }
     }
     function buildKey(opts) {
@@ -14995,18 +14995,18 @@ var require_cache = __commonJS({
         const p = Promise.all(responsePromises);
         const responses = await p;
         const operations = [];
-        let index = 0;
+        let index2 = 0;
         for (const response of responses) {
           const operation = {
             type: "put",
             // 7.3.2
-            request: requestList[index],
+            request: requestList[index2],
             // 7.3.3
             response
             // 7.3.4
           };
           operations.push(operation);
-          index++;
+          index2++;
         }
         const cacheJobPromise = createDeferredPromise();
         let errorData = null;
@@ -20057,13 +20057,13 @@ var require_remove = __commonJS({
       if (!state.registry[name]) {
         return;
       }
-      var index = state.registry[name].map(function(registered) {
+      var index2 = state.registry[name].map(function(registered) {
         return registered.orig;
       }).indexOf(method);
-      if (index === -1) {
+      if (index2 === -1) {
         return;
       }
-      state.registry[name].splice(index, 1);
+      state.registry[name].splice(index2, 1);
     }
   }
 });
@@ -24874,13 +24874,13 @@ function browserProbe(getBrowser, log, settleMs = 1500) {
 }
 
 // src/main.ts
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 var import_node_os = require("node:os");
 var import_node_path8 = require("node:path");
 
 // ../../src/config/parseConfig.ts
 var MAX_PAGES = 20;
-var DEFAULT_LESSONS = "https://webperformancelearn.com/lessons";
+var DEFAULT_LESSONS = "";
 var KNOWN_KEYS = ["version", "pages", "runs", "formFactor", "budgetFile", "failOn", "comment", "lessonBaseUrl", "localBuild", "engines", "blocking"];
 var ENGINE_IDS = ["a11y", "seo", "security", "links", "bundle", "i18n"];
 var BLOCKING_METRIC_IDS = ["TBT", "CLS"];
@@ -25623,7 +25623,8 @@ function readRun(report, expectedUrl) {
   const finalUrl = r.finalDisplayedUrl ?? r.finalUrl ?? "";
   if (!samePage(finalUrl, expectedUrl)) return { valid: false, invalidReason: "wrong-url", metrics: {} };
   const items = r.audits?.["network-requests"]?.details?.items ?? [];
-  const doc = items.find((i) => i?.resourceType === "Document" && samePage(String(i.url ?? ""), finalUrl));
+  const docs = items.filter((i) => i?.resourceType === "Document" && samePage(String(i.url ?? ""), finalUrl));
+  const doc = docs.find((i) => String(i.url) === finalUrl) ?? docs[docs.length - 1];
   if (doc && !(doc.statusCode >= 200 && doc.statusCode < 300)) return { valid: false, invalidReason: "http-status", metrics: {} };
   const metrics = {};
   for (const m of LAB_METRICS) {
@@ -25655,20 +25656,20 @@ function decideMetric(metric, base, head, minRuns = MIN_RUNS) {
 function collectRuns(reports, expectedUrl) {
   const runs = [];
   const failed = [];
-  for (let index = 0; index < reports.length; index++) {
-    const report = reports[index];
+  for (let index2 = 0; index2 < reports.length; index2++) {
+    const report = reports[index2];
     try {
       const parsed = parseLighthouse(report);
       const validity = expectedUrl === void 0 ? null : readRun(report, expectedUrl);
       if (parsed.runtimeError) {
-        failed.push({ index, error: parsed.runtimeError });
+        failed.push({ index: index2, error: parsed.runtimeError });
       } else if (validity && !validity.valid) {
-        failed.push({ index, error: validity.invalidReason ?? "invalid" });
+        failed.push({ index: index2, error: validity.invalidReason ?? "invalid" });
       } else {
         runs.push(runSummaryFromParsed(report, parsed));
       }
     } catch (e) {
-      failed.push({ index, error: e instanceof Error ? e.message : String(e) });
+      failed.push({ index: index2, error: e instanceof Error ? e.message : String(e) });
     }
   }
   return { runs, failed };
@@ -26125,7 +26126,7 @@ function alsoFoundBy(others) {
 function mergeFindings(findings) {
   const causeIndex = /* @__PURE__ */ new Map();
   for (const group of CAUSE_GROUPS) {
-    group.members.forEach((key, order) => causeIndex.set(key, { group, order }));
+    group.members.forEach((key, order2) => causeIndex.set(key, { group, order: order2 }));
   }
   const slots = findings.map((finding, input) => {
     const cause = causeIndex.get(causeKeyOf(finding));
@@ -26330,6 +26331,40 @@ function organizeFindings(findings, options = {}) {
   return rankFindings(mergeFindings(findings), options);
 }
 
+// ../core/src/lessons.ts
+var LESSON_GUIDES = {
+  "lcp": "https://web.dev/articles/lcp",
+  "lcp-breakdown": "https://web.dev/articles/optimize-lcp",
+  "lcp-discovery": "https://web.dev/articles/optimize-lcp",
+  "lazy-loading": "https://web.dev/articles/lcp-lazy-loading",
+  "inp": "https://web.dev/articles/inp",
+  "long-tasks": "https://web.dev/articles/optimize-long-tasks",
+  "js-cost": "https://web.dev/articles/reduce-javascript-payloads-with-code-splitting",
+  "cls": "https://web.dev/articles/optimize-cls",
+  "ttfb-fcp": "https://web.dev/articles/fcp",
+  "crp": "https://web.dev/articles/critical-rendering-path",
+  "ttfb-server": "https://web.dev/articles/optimize-ttfb",
+  "backend-bottlenecks": "https://web.dev/articles/optimize-ttfb",
+  "navigation": "https://web.dev/articles/ttfb",
+  "user-centric": "https://web.dev/articles/user-centric-performance-metrics",
+  "connections": "https://web.dev/articles/preconnect-and-dns-prefetch",
+  "resource-hints": "https://web.dev/articles/preconnect-and-dns-prefetch",
+  "resource-priorities": "https://web.dev/articles/fetch-priority",
+  "http-caching": "https://web.dev/articles/http-cache",
+  "cache-busting": "https://web.dev/articles/love-your-cache",
+  "edge-compute": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+  "compression": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Compression",
+  "http-versions": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Evolution_of_HTTP",
+  "image-formats": "https://web.dev/articles/choose-the-right-image-format",
+  "third-party-cost": "https://web.dev/articles/efficiently-load-third-party-javascript",
+  "tag-governance": "https://web.dev/articles/tag-best-practices"
+};
+function lessonUrl(base, slug) {
+  const b = base.trim().replace(/\/+$/, "");
+  if (b !== "") return `${b}/${slug}`;
+  return Object.prototype.hasOwnProperty.call(LESSON_GUIDES, slug) ? LESSON_GUIDES[slug] : null;
+}
+
 // ../../src/report/renderPrComment.ts
 var ICON = { critical: "\u{1F534}", warning: "\u{1F7E0}", info: "\u{1F535}" };
 function evidenceCode(e) {
@@ -26366,14 +26401,14 @@ function renderPrComment(input) {
       input.budget.passed === true ? "Budgets: \u2705 all within budget" : `Budgets: \u274C ${all.filter((f) => f.ruleId === "budget-exceeded").length} over budget`
     );
   }
-  const lessonBase = input.lessonBaseUrl.replace(/\/+$/, "");
   for (const f of top) {
     blocks.push(`### ${ICON[f.severity]} ${f.title}${suffixOf(f)}
 ${f.explanation}`);
     const lines = f.evidence.map((e) => ({ label: e.label, code: evidenceCode(e) })).filter((x) => x.code !== null).map((x) => `- **${x.label}:** \`${x.code.replace(/`/g, "'")}\``);
     if (lines.length > 0) blocks.push(lines.join("\n"));
     if (typeof f.fix === "string" && f.fix !== "") blocks.push(`**Fix:** ${f.fix}`);
-    if (f.lessons.length > 0) blocks.push(`[Learn why \u2192](${lessonBase}/${f.lessons[0]})`);
+    const lesson = f.lessons.length > 0 ? lessonUrl(input.lessonBaseUrl, f.lessons[0]) : null;
+    if (lesson !== null) blocks.push(`[Learn why \u2192](${lesson})`);
   }
   if (rest.length > 0) {
     const summary2 = plural(rest.length, "1 more finding", (n2) => `${n2} more findings`);
@@ -27398,8 +27433,8 @@ function pairWithTraces(pairs2, collected) {
   const failed = new Set(collected.failed.map((f) => f.index));
   const out = [];
   let i = 0;
-  pairs2.forEach((p, index) => {
-    if (!failed.has(index)) out.push({ run: collected.runs[i++], trace: p.trace });
+  pairs2.forEach((p, index2) => {
+    if (!failed.has(index2)) out.push({ run: collected.runs[i++], trace: p.trace });
   });
   return out;
 }
@@ -27678,6 +27713,104 @@ var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18
 var FINDING_SCHEMA_VERSION = 1;
 var FINGERPRINT_VERSION = 2;
 
+// ../core/src/fingerprint.ts
+var import_node_crypto = require("node:crypto");
+function fingerprintFinding(engine, fields) {
+  const key = buildStableKey(engine, fields);
+  return (0, import_node_crypto.createHash)("sha256").update(engine + "|" + key).digest("hex").slice(0, 16);
+}
+function pagePath(raw) {
+  try {
+    return new URL(normaliseUrl(raw)).pathname + routeFragmentOf(raw);
+  } catch {
+    return normaliseUrl(raw);
+  }
+}
+function routeFragmentOf(raw) {
+  try {
+    const hash = new URL(raw).hash;
+    return /^#!?\//.test(hash) ? hash : "";
+  } catch {
+    return "";
+  }
+}
+function normaliseUrl(raw) {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    u.pathname = u.pathname.replace(/\/+$/, "") || "/";
+    const params = [...u.searchParams.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    u.search = params.length ? "?" + new URLSearchParams(params).toString() : "";
+    u.protocol = u.protocol.toLowerCase();
+    u.hostname = u.hostname.toLowerCase();
+    if (u.protocol === "http:" && u.port === "80" || u.protocol === "https:" && u.port === "443") u.port = "";
+    return u.toString();
+  } catch {
+    return raw.toLowerCase().trim();
+  }
+}
+function pageKey(raw) {
+  try {
+    const u = new URL(normaliseUrl(raw));
+    return `${u.pathname}${u.search}${routeFragmentOf(raw)}`;
+  } catch {
+    return normaliseUrl(raw);
+  }
+}
+function linkTargetKey(target, pageUrl) {
+  try {
+    const t = new URL(normaliseUrl(target));
+    const p = new URL(normaliseUrl(pageUrl));
+    if (t.origin === p.origin) return `${t.pathname}${t.search}`;
+  } catch {
+  }
+  return normaliseUrl(target);
+}
+function fragmentOf(raw) {
+  const i = raw.indexOf("#");
+  return i >= 0 && i < raw.length - 1 ? raw.slice(i) : "";
+}
+function buildStableKey(engine, f) {
+  switch (engine) {
+    case "links":
+      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), linkTargetKey(f.url ?? "", f.pageUrl ?? "") + (f.checkId === "broken-anchor" ? fragmentOf(f.url ?? "") : "")].join("|");
+    case "seo":
+      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), (f.element ?? "").slice(0, 80)].join("|");
+    case "bundle":
+      return [f.checkId ?? "", f.chunkName ?? "global", f.packageName ?? ""].join("|");
+    case "i18n":
+      return [f.checkId ?? "", f.locale ?? "", f.translationKey ?? ""].join("|");
+    case "security":
+      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), f.headerName ?? f.cveId ?? ""].join("|");
+    case "a11y":
+      return [f.ruleId ?? "", pageKey(f.pageUrl ?? ""), (f.primarySelector ?? "").slice(0, 120)].join("|");
+    case "performance":
+      return [f.ruleId ?? "", pagePath(f.pageUrl ?? ""), f.subject ?? ""].join("|");
+    default:
+      return [f.checkId ?? f.ruleId ?? "", f.pageUrl ?? ""].join("|");
+  }
+}
+
+// ../core/src/severity.ts
+var DEFAULT_SEVERITY = {
+  performance: { critical: "critical", warning: "warning", info: "info" },
+  a11y: { critical: "critical", serious: "warning", moderate: "warning", minor: "info" },
+  seo: { critical: "critical", high: "warning", medium: "warning", low: "info" },
+  security: { critical: "critical", high: "warning", medium: "warning", low: "info", info: "info" },
+  bundle: { critical: "critical", high: "warning", medium: "warning", low: "info", info: "info" },
+  links: { critical: "critical", warning: "warning", info: "info" },
+  i18n: { error: "warning", warning: "warning", info: "info" }
+};
+var RULE_OVERRIDES = {};
+function mapSeverity(engine, ruleId, nativeSeverity, overrides = RULE_OVERRIDES) {
+  const override = overrides[`${engine}:${ruleId}`];
+  if (override) return override;
+  if (typeof nativeSeverity !== "string") return "warning";
+  const table = DEFAULT_SEVERITY[engine];
+  if (!table) return "warning";
+  return table[nativeSeverity.trim().toLowerCase()] ?? "warning";
+}
+
 // ../core/src/run.ts
 var ARTIFACT_SCHEMA_VERSION = 1;
 var ARTIFACT_LIMITS = {
@@ -27706,9 +27839,47 @@ var COMMENT_BUDGET = COMMENT_LIMIT - 1e3;
 var INSERTED_ABOVE_LABEL = "Inserted above it (this PR)";
 
 // src/sourceHints.ts
-var import_node_child_process = require("node:child_process");
+var import_node_child_process2 = require("node:child_process");
 var import_node_fs2 = require("node:fs");
 var import_node_path3 = require("node:path");
+
+// ../engine-bundle/src/analyzer/budgets.ts
+var import_node_child_process = require("node:child_process");
+function committedJson(repo, sha, file) {
+  if (!repo || !sha || !/^[a-f0-9]{40}$/.test(sha)) return void 0;
+  try {
+    const read = (args) => (0, import_node_child_process.execFileSync)("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      timeout: 4e3,
+      maxBuffer: file === "package-lock.json" ? 8e6 : 16384,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    if (!read(["ls-tree", sha, "--", file])) return void 0;
+    return JSON.parse(read(["cat-file", "blob", sha + ":" + file]));
+  } catch {
+    return null;
+  }
+}
+function evaluateBudgets(input, a, b) {
+  if (input === void 0) return void 0;
+  if (!Array.isArray(input) || !input.length || input.length > 12) return "invalid";
+  const rows = [];
+  for (const item of input) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return "invalid";
+    const { kind, name, limit } = item;
+    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 3e8) return "invalid";
+    let actual;
+    if (kind === "totalGzip" || kind === "increaseGzip") {
+      if (Object.keys(item).length !== 2) return "invalid";
+      actual = kind === "totalGzip" ? b.total.gzip : Math.max(0, b.total.gzip - a.total.gzip);
+    } else if ((kind === "assetGzip" || kind === "packageRaw") && safeLabel(name) && Object.keys(item).length === 3) {
+      actual = kind === "assetGzip" ? b.chunks.get(name)?.gzip ?? null : b.files === b.mapped ? b.dependencies.get(name) ?? null : null;
+    } else return "invalid";
+    rows.push({ kind, name: name ?? "", limit, actual });
+  }
+  return rows;
+}
 
 // ../engine-bundle/node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
 var comma = ",".charCodeAt(0);
@@ -27884,7 +28055,7 @@ function inventory(m, dir, repo) {
   }
   return out;
 }
-function compareBundles(a, b) {
+function compareBundles(a, b, limits) {
   function changes(base, head, empty, metric) {
     return [.../* @__PURE__ */ new Set([...base.keys(), ...head.keys()])].map((name) => ({
       name,
@@ -27892,8 +28063,10 @@ function compareBundles(a, b) {
       head: head.get(name) ?? empty()
     })).sort((x, y) => Math.abs(metric(y.head) - metric(y.base)) - Math.abs(metric(x.head) - metric(x.base)) || x.name.localeCompare(y.name)).slice(0, 12);
   }
+  const budgets = evaluateBudgets(limits, a, b);
   const complete = a.files === a.mapped && b.files === b.mapped;
   return {
+    ...budgets ? { budgets } : {},
     base: a.total,
     head: b.total,
     coverage: { base: a.mapped, head: b.mapped, baseFiles: a.files, headFiles: b.files },
@@ -27912,7 +28085,7 @@ function sourceHints(findings, tree, output, base, head) {
     const repo = (0, import_node_fs2.realpathSync)(tree);
     const dir = (0, import_node_fs2.realpathSync)(output);
     if (dir !== repo && !dir.startsWith(repo + import_node_path3.sep)) return;
-    const patch = (0, import_node_child_process.execFileSync)("git", [
+    const patch = (0, import_node_child_process2.execFileSync)("git", [
       "diff",
       "--no-ext-diff",
       "--no-textconv",
@@ -27958,104 +28131,6 @@ function sourceHints(findings, tree, output, base, head) {
   }
 }
 
-// ../core/src/severity.ts
-var DEFAULT_SEVERITY = {
-  performance: { critical: "critical", warning: "warning", info: "info" },
-  a11y: { critical: "critical", serious: "warning", moderate: "warning", minor: "info" },
-  seo: { critical: "critical", high: "warning", medium: "warning", low: "info" },
-  security: { critical: "critical", high: "warning", medium: "warning", low: "info", info: "info" },
-  bundle: { critical: "critical", high: "warning", medium: "warning", low: "info", info: "info" },
-  links: { critical: "critical", warning: "warning", info: "info" },
-  i18n: { error: "warning", warning: "warning", info: "info" }
-};
-var RULE_OVERRIDES = {};
-function mapSeverity(engine, ruleId, nativeSeverity, overrides = RULE_OVERRIDES) {
-  const override = overrides[`${engine}:${ruleId}`];
-  if (override) return override;
-  if (typeof nativeSeverity !== "string") return "warning";
-  const table = DEFAULT_SEVERITY[engine];
-  if (!table) return "warning";
-  return table[nativeSeverity.trim().toLowerCase()] ?? "warning";
-}
-
-// ../core/src/fingerprint.ts
-var import_node_crypto = require("node:crypto");
-function fingerprintFinding(engine, fields) {
-  const key = buildStableKey(engine, fields);
-  return (0, import_node_crypto.createHash)("sha256").update(engine + "|" + key).digest("hex").slice(0, 16);
-}
-function pagePath(raw) {
-  try {
-    return new URL(normaliseUrl(raw)).pathname + routeFragmentOf(raw);
-  } catch {
-    return normaliseUrl(raw);
-  }
-}
-function routeFragmentOf(raw) {
-  try {
-    const hash = new URL(raw).hash;
-    return /^#!?\//.test(hash) ? hash : "";
-  } catch {
-    return "";
-  }
-}
-function normaliseUrl(raw) {
-  try {
-    const u = new URL(raw);
-    u.hash = "";
-    u.pathname = u.pathname.replace(/\/+$/, "") || "/";
-    const params = [...u.searchParams.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    u.search = params.length ? "?" + new URLSearchParams(params).toString() : "";
-    u.protocol = u.protocol.toLowerCase();
-    u.hostname = u.hostname.toLowerCase();
-    if (u.protocol === "http:" && u.port === "80" || u.protocol === "https:" && u.port === "443") u.port = "";
-    return u.toString();
-  } catch {
-    return raw.toLowerCase().trim();
-  }
-}
-function pageKey(raw) {
-  try {
-    const u = new URL(normaliseUrl(raw));
-    return `${u.pathname}${u.search}${routeFragmentOf(raw)}`;
-  } catch {
-    return normaliseUrl(raw);
-  }
-}
-function linkTargetKey(target, pageUrl) {
-  try {
-    const t = new URL(normaliseUrl(target));
-    const p = new URL(normaliseUrl(pageUrl));
-    if (t.origin === p.origin) return `${t.pathname}${t.search}`;
-  } catch {
-  }
-  return normaliseUrl(target);
-}
-function fragmentOf(raw) {
-  const i = raw.indexOf("#");
-  return i >= 0 && i < raw.length - 1 ? raw.slice(i) : "";
-}
-function buildStableKey(engine, f) {
-  switch (engine) {
-    case "links":
-      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), linkTargetKey(f.url ?? "", f.pageUrl ?? "") + (f.checkId === "broken-anchor" ? fragmentOf(f.url ?? "") : "")].join("|");
-    case "seo":
-      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), (f.element ?? "").slice(0, 80)].join("|");
-    case "bundle":
-      return [f.checkId ?? "", f.chunkName ?? "global", f.packageName ?? ""].join("|");
-    case "i18n":
-      return [f.checkId ?? "", f.locale ?? "", f.translationKey ?? ""].join("|");
-    case "security":
-      return [f.checkId ?? "", pageKey(f.pageUrl ?? ""), f.headerName ?? f.cveId ?? ""].join("|");
-    case "a11y":
-      return [f.ruleId ?? "", pageKey(f.pageUrl ?? ""), (f.primarySelector ?? "").slice(0, 120)].join("|");
-    case "performance":
-      return [f.ruleId ?? "", pagePath(f.pageUrl ?? ""), f.subject ?? ""].join("|");
-    default:
-      return [f.checkId ?? f.ruleId ?? "", f.pageUrl ?? ""].join("|");
-  }
-}
-
 // ../../src/pipeline/coreAdapter.ts
 var PERFORMANCE_ENGINE = "performance";
 function adaptPerfFinding(f, pageUrl) {
@@ -28084,7 +28159,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.8.0";
+var SCANNER_RELEASE = "v1.9.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -28235,7 +28310,18 @@ async function startStaticServer(opts) {
     }
     fs.readFile(file).then(
       (body) => send(200, body, contentTypeOf(file)),
-      () => send(404, "not found", "text/plain; charset=utf-8")
+      async (e) => {
+        if (e?.code === "EISDIR" && !rel.endsWith("/")) {
+          const index2 = await fs.stat(path.join(file, "index.html")).then((s) => s.isFile(), () => false);
+          if (index2) {
+            const u = new URL(req.url ?? "/", "http://127.0.0.1");
+            res.writeHead(301, { Location: `${u.pathname}/${u.search}`, "Content-Length": 0 });
+            res.end();
+            return;
+          }
+        }
+        send(404, "not found", "text/plain; charset=utf-8");
+      }
     );
   });
   return new Promise((resolve2, reject) => {
@@ -28285,6 +28371,65 @@ function contentTypeOf(name) {
     wasm: "application/wasm"
   };
   return map2[ext] ?? "application/octet-stream";
+}
+
+// ../engine-bundle/src/analyzer/locks.ts
+function index(input) {
+  if (!input || typeof input !== "object" || !("lockfileVersion" in input) || ![2, 3].includes(Number(input.lockfileVersion)) || !("packages" in input) || !input.packages || typeof input.packages !== "object" || Array.isArray(input.packages) || !Object.hasOwn(input.packages, ""))
+    return null;
+  const result = /* @__PURE__ */ new Map();
+  for (const [path, entry] of Object.entries(input.packages)) {
+    const name = /(?:^|\/)node_modules\/((?:@[\w.-]+\/)?[\w.-]+)$/.exec(path)?.[1];
+    if (!name || !safeLabel(name) || entry?.link === true) continue;
+    if (typeof entry?.version !== "string" || !safeLabel(entry.version) || !/^\d{1,8}\.\d{1,8}\.\d{1,8}(-[A-Za-z0-9.-]{1,32})?$/.test(entry.version))
+      return null;
+    const list = result.get(name) ?? [];
+    list.push(entry.version);
+    result.set(name, list);
+  }
+  return result;
+}
+function order(a, b) {
+  if (a.includes("-") || b.includes("-")) return a.localeCompare(b);
+  const v = b.split(".");
+  for (const [i, n2] of a.split(".").entries()) {
+    const diff = Number(n2) - Number(v[i]);
+    if (diff) return diff;
+  }
+  return 0;
+}
+var versions = (vs) => [...new Set(vs)].sort(order);
+function compareLocks(base, head, a, b) {
+  if (base === void 0 && head === void 0) return void 0;
+  const left = index(base), right = index(head);
+  if (!left || !right) return "unavailable";
+  const rows = [];
+  for (const name of /* @__PURE__ */ new Set([...left.keys(), ...right.keys()])) {
+    const old = left.get(name) ?? [], next = right.get(name) ?? [];
+    if (next.length <= 1 && old.length === next.length && old[0] === next[0]) continue;
+    const before = versions(old), after = versions(next);
+    const kind = !old.length ? "added" : !next.length ? "removed" : before.length === 1 && after.length === 1 && before[0] !== after[0] && !before[0].includes("-") && !after[0].includes("-") ? order(before[0], after[0]) < 0 ? "upgraded" : "downgraded" : old.slice().sort().join() === next.slice().sort().join() ? "duplicate" : "changed";
+    const mapped = a.files === a.mapped && b.files === b.mapped && (a.dependencies.has(name) || b.dependencies.has(name));
+    rows.push({
+      name,
+      kind,
+      before: before.slice(0, 4),
+      after: after.slice(0, 4),
+      baseCount: old.length,
+      headCount: next.length,
+      base: mapped ? a.dependencies.get(name) ?? 0 : null,
+      head: mapped ? b.dependencies.get(name) ?? 0 : null
+    });
+  }
+  rows.sort(
+    (a2, b2) => Number(a2.kind === "duplicate") - Number(b2.kind === "duplicate") || Math.abs((b2.head ?? 0) - (b2.base ?? 0)) - Math.abs((a2.head ?? 0) - (a2.base ?? 0)) || a2.name.localeCompare(b2.name)
+  );
+  return { total: rows.length, rows: rows.slice(0, 20) };
+}
+function lockReport(base, head, a, b) {
+  const read = (side) => committedJson(side.repoDir, side.sha, "package-lock.json");
+  const lock = compareLocks(read(base), read(head), a, b);
+  return lock ? { lock } : {};
 }
 
 // src/engines/settle.ts
@@ -28362,7 +28507,7 @@ async function loadRoutes(browser, routes, deps) {
         const meta = await responseMeta(nav, page);
         if (!isPageStatus(meta.status)) {
           deps.log(redactText(cleanReason(`route ${route.nav} returned ${meta.status === null ? "no HTTP status" : `HTTP ${meta.status}`}; not scanned`)));
-          failed.push({ url: route.id, success: false, failureReason: "http-error" });
+          failed.push({ url: route.id, success: false, failureReason: "http-error", ...meta.status === null ? {} : { httpStatus: meta.status } });
           await settleWithin(page.close());
           continue;
         }
@@ -28564,7 +28709,14 @@ async function runEngines(registry, sides, config, deps, routePaths) {
       kind: "completed",
       headPages: head.pages,
       headFindings: head.findings,
-      ...def.id === "bundle" && sides.mode === "in-job-merge-base" && head.inventory && baseResult && "inventory" in baseResult && baseResult.inventory ? { bundleReport: compareBundles(baseResult.inventory, head.inventory) } : {},
+      ...def.id === "bundle" && sides.base && sides.mode === "in-job-merge-base" && head.inventory && baseResult && "inventory" in baseResult && baseResult.inventory ? { bundleReport: {
+        ...compareBundles(
+          baseResult.inventory,
+          head.inventory,
+          committedJson(sides.head.repoDir, sides.head.sha, "mergedelta.budgets.json")
+        ),
+        ...lockReport(sides.base, sides.head, baseResult.inventory, head.inventory)
+      } } : {},
       ...base !== null && baseResult && !("skipReason" in baseResult) && (baseResult.pages.length > 0 || baseResult.findings.length > 0 || sides.mode === "in-job-merge-base") ? { base: { mode: sides.mode, sha: base.sha, deploymentVerified: sides.deploymentVerified, pages: baseResult.pages, findings: baseResult.findings } } : {},
       environment: environment ?? { browser: { name: "chrome", version: "unknown" }, runnerImage: null }
     };
@@ -31963,8 +32115,8 @@ function requireCommon() {
   function extend(target, source) {
     if (source) {
       const sourceKeys = Object.keys(source);
-      for (let index = 0, length = sourceKeys.length; index < length; index += 1) {
-        const key = sourceKeys[index];
+      for (let index2 = 0, length = sourceKeys.length; index2 < length; index2 += 1) {
+        const key = sourceKeys[index2];
         target[key] = source[key];
       }
     }
@@ -32211,8 +32363,8 @@ function requireSchema() {
         result[type2.kind][type2.tag] = result["fallback"][type2.tag] = type2;
       }
     }
-    for (let index = 0, length = arguments.length; index < length; index += 1) {
-      arguments[index].forEach(collectType);
+    for (let index2 = 0, length = arguments.length; index2 < length; index2 += 1) {
+      arguments[index2].forEach(collectType);
     }
     return result;
   }
@@ -32415,44 +32567,44 @@ function requireInt() {
   function resolveYamlInteger(data) {
     if (data === null) return false;
     const max = data.length;
-    let index = 0;
+    let index2 = 0;
     let hasDigits = false;
     if (!max) return false;
-    let ch = data[index];
+    let ch = data[index2];
     if (ch === "-" || ch === "+") {
-      ch = data[++index];
+      ch = data[++index2];
     }
     if (ch === "0") {
-      if (index + 1 === max) return true;
-      ch = data[++index];
+      if (index2 + 1 === max) return true;
+      ch = data[++index2];
       if (ch === "b") {
-        index++;
-        for (; index < max; index++) {
-          ch = data[index];
+        index2++;
+        for (; index2 < max; index2++) {
+          ch = data[index2];
           if (ch !== "0" && ch !== "1") return false;
           hasDigits = true;
         }
         return hasDigits && isFinite(parseYamlInteger(data));
       }
       if (ch === "x") {
-        index++;
-        for (; index < max; index++) {
-          if (!isHexCode(data.charCodeAt(index))) return false;
+        index2++;
+        for (; index2 < max; index2++) {
+          if (!isHexCode(data.charCodeAt(index2))) return false;
           hasDigits = true;
         }
         return hasDigits && isFinite(parseYamlInteger(data));
       }
       if (ch === "o") {
-        index++;
-        for (; index < max; index++) {
-          if (!isOctCode(data.charCodeAt(index))) return false;
+        index2++;
+        for (; index2 < max; index2++) {
+          if (!isOctCode(data.charCodeAt(index2))) return false;
           hasDigits = true;
         }
         return hasDigits && isFinite(parseYamlInteger(data));
       }
     }
-    for (; index < max; index++) {
-      if (!isDecCode(data.charCodeAt(index))) {
+    for (; index2 < max; index2++) {
+      if (!isDecCode(data.charCodeAt(index2))) {
         return false;
       }
       hasDigits = true;
@@ -32801,8 +32953,8 @@ function requireOmap() {
     if (data === null) return true;
     const objectKeys = {};
     const object = data;
-    for (let index = 0, length = object.length; index < length; index += 1) {
-      const pair = object[index];
+    for (let index2 = 0, length = object.length; index2 < length; index2 += 1) {
+      const pair = object[index2];
       let pairHasKey = false;
       if (_toString.call(pair) !== "[object Object]") return false;
       let pairKey;
@@ -32839,12 +32991,12 @@ function requirePairs() {
     if (data === null) return true;
     const object = data;
     const result = new Array(object.length);
-    for (let index = 0, length = object.length; index < length; index += 1) {
-      const pair = object[index];
+    for (let index2 = 0, length = object.length; index2 < length; index2 += 1) {
+      const pair = object[index2];
       if (_toString.call(pair) !== "[object Object]") return false;
       const keys = Object.keys(pair);
       if (keys.length !== 1) return false;
-      result[index] = [keys[0], pair[keys[0]]];
+      result[index2] = [keys[0], pair[keys[0]]];
     }
     return true;
   }
@@ -32852,10 +33004,10 @@ function requirePairs() {
     if (data === null) return [];
     const object = data;
     const result = new Array(object.length);
-    for (let index = 0, length = object.length; index < length; index += 1) {
-      const pair = object[index];
+    for (let index2 = 0, length = object.length; index2 < length; index2 += 1) {
+      const pair = object[index2];
       const keys = Object.keys(pair);
-      result[index] = [keys[0], pair[keys[0]]];
+      result[index2] = [keys[0], pair[keys[0]]];
     }
     return result;
   }
@@ -33110,8 +33262,8 @@ function requireLoader() {
     if (transactions.length === 0) return;
     const parent = transactions[transactions.length - 1];
     const names = Object.keys(transaction);
-    for (let index = 0, length = names.length; index < length; index += 1) {
-      const name = names[index];
+    for (let index2 = 0, length = names.length; index2 < length; index2 += 1) {
+      const name = names[index2];
       if (!_hasOwnProperty.call(parent, name)) {
         parent[name] = transaction[name];
       }
@@ -33120,12 +33272,12 @@ function requireLoader() {
   function rollbackAnchorTransaction(state) {
     const transaction = state.anchorMapTransactions.pop();
     const names = Object.keys(transaction);
-    for (let index = names.length - 1; index >= 0; index -= 1) {
-      const entry = transaction[names[index]];
+    for (let index2 = names.length - 1; index2 >= 0; index2 -= 1) {
+      const entry = transaction[names[index2]];
       if (entry.existed) {
-        state.anchorMap[names[index]] = entry.value;
+        state.anchorMap[names[index2]] = entry.value;
       } else {
-        delete state.anchorMap[names[index]];
+        delete state.anchorMap[names[index2]];
       }
     }
   }
@@ -33228,8 +33380,8 @@ function requireLoader() {
     }
     chargeMergeWork(state);
     const sourceKeys = Object.keys(source);
-    for (let index = 0, quantity = sourceKeys.length; index < quantity; index += 1) {
-      const key = sourceKeys[index];
+    for (let index2 = 0, quantity = sourceKeys.length; index2 < quantity; index2 += 1) {
+      const key = sourceKeys[index2];
       chargeMergeWork(state);
       if (!_hasOwnProperty.call(destination, key)) {
         setProperty(destination, key, source[key]);
@@ -33240,12 +33392,12 @@ function requireLoader() {
   function storeMappingPair(state, _result, overridableKeys, keyTag, keyNode, valueNode, startLine, startLineStart, startPos) {
     if (Array.isArray(keyNode)) {
       keyNode = Array.prototype.slice.call(keyNode);
-      for (let index = 0, quantity = keyNode.length; index < quantity; index += 1) {
-        if (Array.isArray(keyNode[index])) {
+      for (let index2 = 0, quantity = keyNode.length; index2 < quantity; index2 += 1) {
+        if (Array.isArray(keyNode[index2])) {
           throwError(state, "nested arrays are not supported inside keys");
         }
-        if (typeof keyNode === "object" && _class(keyNode[index]) === "[object Object]") {
-          keyNode[index] = "[object Object]";
+        if (typeof keyNode === "object" && _class(keyNode[index2]) === "[object Object]") {
+          keyNode[index2] = "[object Object]";
         }
       }
     }
@@ -33261,8 +33413,8 @@ function requireLoader() {
         if (valueNode.length > 100) {
           throwError(state, "abnormal merge sequence size");
         }
-        for (let index = 0, quantity = valueNode.length; index < quantity; index += 1) {
-          mergeMappings(state, _result, valueNode[index], overridableKeys);
+        for (let index2 = 0, quantity = valueNode.length; index2 < quantity; index2 += 1) {
+          mergeMappings(state, _result, valueNode[index2], overridableKeys);
         }
       } else {
         mergeMappings(state, _result, valueNode, overridableKeys);
@@ -34274,8 +34426,8 @@ function requireLoader() {
     if (typeof iterator !== "function") {
       return documents;
     }
-    for (let index = 0, length = documents.length; index < length; index += 1) {
-      iterator(documents[index]);
+    for (let index2 = 0, length = documents.length; index2 < length; index2 += 1) {
+      iterator(documents[index2]);
     }
   }
   function load2(input, options) {
@@ -34365,8 +34517,8 @@ function requireDumper() {
     if (map2 === null) return {};
     const result = {};
     const keys = Object.keys(map2);
-    for (let index = 0, length = keys.length; index < length; index += 1) {
-      let tag = keys[index];
+    for (let index2 = 0, length = keys.length; index2 < length; index2 += 1) {
+      let tag = keys[index2];
       let style = String(map2[tag]);
       if (tag.slice(0, 2) === "!!") {
         tag = "tag:yaml.org,2002:" + tag.slice(2);
@@ -34445,8 +34597,8 @@ function requireDumper() {
     return "\n" + common2.repeat(" ", state.indent * level);
   }
   function testImplicitResolving(state, str22) {
-    for (let index = 0, length = state.implicitTypes.length; index < length; index += 1) {
-      const type2 = state.implicitTypes[index];
+    for (let index2 = 0, length = state.implicitTypes.length; index2 < length; index2 += 1) {
+      const type2 = state.implicitTypes[index2];
       if (type2.resolve(str22)) {
         return true;
       }
@@ -34673,10 +34825,10 @@ function requireDumper() {
   function writeFlowSequence(state, level, object) {
     let _result = "";
     const _tag = state.tag;
-    for (let index = 0, length = object.length; index < length; index += 1) {
-      let value = object[index];
+    for (let index2 = 0, length = object.length; index2 < length; index2 += 1) {
+      let value = object[index2];
       if (state.replacer) {
-        value = state.replacer.call(object, String(index), value);
+        value = state.replacer.call(object, String(index2), value);
       }
       if (writeNode(state, level, value, false, false) || typeof value === "undefined" && writeNode(state, level, null, false, false)) {
         if (_result !== "") _result += "," + (!state.condenseFlow ? " " : "");
@@ -34689,10 +34841,10 @@ function requireDumper() {
   function writeBlockSequence(state, level, object, compact) {
     let _result = "";
     const _tag = state.tag;
-    for (let index = 0, length = object.length; index < length; index += 1) {
-      let value = object[index];
+    for (let index2 = 0, length = object.length; index2 < length; index2 += 1) {
+      let value = object[index2];
       if (state.replacer) {
-        value = state.replacer.call(object, String(index), value);
+        value = state.replacer.call(object, String(index2), value);
       }
       if (writeNode(state, level + 1, value, true, true, false, true) || typeof value === "undefined" && writeNode(state, level + 1, null, true, true, false, true)) {
         if (!compact || _result !== "") {
@@ -34713,11 +34865,11 @@ function requireDumper() {
     let _result = "";
     const _tag = state.tag;
     const objectKeyList = Object.keys(object);
-    for (let index = 0, length = objectKeyList.length; index < length; index += 1) {
+    for (let index2 = 0, length = objectKeyList.length; index2 < length; index2 += 1) {
       let pairBuffer = "";
       if (_result !== "") pairBuffer += ", ";
       if (state.condenseFlow) pairBuffer += '"';
-      const objectKey = objectKeyList[index];
+      const objectKey = objectKeyList[index2];
       let objectValue = object[objectKey];
       if (state.replacer) {
         objectValue = state.replacer.call(object, objectKey, objectValue);
@@ -34747,12 +34899,12 @@ function requireDumper() {
     } else if (state.sortKeys) {
       throw new YAMLException2("sortKeys must be a boolean or a function");
     }
-    for (let index = 0, length = objectKeyList.length; index < length; index += 1) {
+    for (let index2 = 0, length = objectKeyList.length; index2 < length; index2 += 1) {
       let pairBuffer = "";
       if (!compact || _result !== "") {
         pairBuffer += generateNextLine(state, level);
       }
-      const objectKey = objectKeyList[index];
+      const objectKey = objectKeyList[index2];
       let objectValue = object[objectKey];
       if (state.replacer) {
         objectValue = state.replacer.call(object, objectKey, objectValue);
@@ -34788,8 +34940,8 @@ function requireDumper() {
   }
   function detectType(state, object, explicit) {
     const typeList = explicit ? state.explicitTypes : state.implicitTypes;
-    for (let index = 0, length = typeList.length; index < length; index += 1) {
-      const type2 = typeList[index];
+    for (let index2 = 0, length = typeList.length; index2 < length; index2 += 1) {
+      const type2 = typeList[index2];
       if ((type2.instanceOf || type2.predicate) && (!type2.instanceOf || typeof object === "object" && object instanceof type2.instanceOf) && (!type2.predicate || type2.predicate(object))) {
         if (explicit) {
           if (type2.multi && type2.representName) {
@@ -34903,17 +35055,17 @@ function requireDumper() {
     const duplicatesIndexes = [];
     inspectNode(object, objects, duplicatesIndexes);
     const length = duplicatesIndexes.length;
-    for (let index = 0; index < length; index += 1) {
-      state.duplicates.push(objects[duplicatesIndexes[index]]);
+    for (let index2 = 0; index2 < length; index2 += 1) {
+      state.duplicates.push(objects[duplicatesIndexes[index2]]);
     }
     state.usedDuplicates = new Array(length);
   }
   function inspectNode(object, objects, duplicatesIndexes) {
     if (object !== null && typeof object === "object") {
-      const index = objects.indexOf(object);
-      if (index !== -1) {
-        if (duplicatesIndexes.indexOf(index) === -1) {
-          duplicatesIndexes.push(index);
+      const index2 = objects.indexOf(object);
+      if (index2 !== -1) {
+        if (duplicatesIndexes.indexOf(index2) === -1) {
+          duplicatesIndexes.push(index2);
         }
       } else {
         objects.push(object);
@@ -36009,8 +36161,8 @@ ${reason}
         }, config.engines, deps.enginesDeps, config.pages.map((page) => page.path));
         if ((await readMarker())?.trim() === ctx.headSha) {
           artifact.baselineDeploymentSha = ctx.headSha;
-          artifact.engines = registry.map((entry, index) => ({
-            ...enginePartOf(parts[index]),
+          artifact.engines = registry.map((entry, index2) => ({
+            ...enginePartOf(parts[index2]),
             engine: entry.engine,
             engineVersion: entry.definition.version
           }));
@@ -37237,7 +37389,7 @@ async function main() {
 }
 async function gitMergeBase(cwd, a, b) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process2.spawn)("git", ["merge-base", a, b], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const child = (0, import_node_child_process3.spawn)("git", ["merge-base", a, b], { cwd, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout?.on("data", (c) => {
       out += c.toString("utf8");
@@ -37272,7 +37424,7 @@ async function runLighthouse(url, formFactor) {
   if (formFactor === "desktop") args.push("--preset=desktop");
   try {
     await new Promise((resolve2, reject) => {
-      const child = (0, import_node_child_process2.spawn)("npx", args, { stdio: ["ignore", "ignore", "pipe"] });
+      const child = (0, import_node_child_process3.spawn)("npx", args, { stdio: ["ignore", "ignore", "pipe"] });
       let errTail = "";
       child.stderr?.on("data", (chunk) => {
         errTail = (errTail + chunk.toString("utf8")).slice(-2048);
@@ -37308,7 +37460,7 @@ ${errTail.trim()}`));
 main().catch((e) => core2.setFailed(e instanceof Error ? e.message : String(e)));
 function runShellCommand(opts) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process2.spawn)("bash", ["-lc", opts.command], {
+    const child = (0, import_node_child_process3.spawn)("bash", ["-lc", opts.command], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -37343,7 +37495,7 @@ function runShellCommand(opts) {
 }
 function git(cwd, args) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process2.spawn)("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    const child = (0, import_node_child_process3.spawn)("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout?.on("data", (c) => {
       out += c.toString("utf8");
@@ -37366,7 +37518,7 @@ async function freePort() {
 }
 function startCommandReal(opts) {
   return new Promise((resolve2) => {
-    const child = (0, import_node_child_process2.spawn)("bash", ["-lc", opts.command], {
+    const child = (0, import_node_child_process3.spawn)("bash", ["-lc", opts.command], {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env, PORT: String(opts.port) },
       stdio: ["ignore", "ignore", "ignore"],
