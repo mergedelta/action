@@ -24949,7 +24949,8 @@ function engineOutcome(r) {
     reasons.push(`${blocking.length} new or worsened blocking finding(s)`);
     return { engine: r.engine, contribution: "fail", state: "regression", maturity, reasons, needsReview };
   }
-  if (!comparable) reasons.push(`status: ${r.status}${r.baseline.validity !== "valid" ? `, baseline ${r.baseline.validity}` : ""}`);
+  if (!comparable && r.failureReason === "invalid-result") reasons.push("result rejected: the scan data failed validation");
+  else if (!comparable) reasons.push(`status: ${r.status}${r.baseline.validity !== "valid" ? `, baseline ${r.baseline.validity}` : ""}`);
   if (comparable && r.baseline.stale) reasons.push("baseline is stale (age)");
   if (comparable && r.baseline.deploymentUnverified) reasons.push("base deployment could not be confirmed as the compared commit");
   if (comparable && neuOrWorse.length > 0) {
@@ -25088,7 +25089,14 @@ var ARTIFACT_LIMITS = {
   engines: 7,
   findingsPerEngine: 2e3,
   pagesPerEngine: 200,
-  runsPerSide: 10,
+  /**
+   * MD-181: Performance runs per page and side. The config allows up to 9 runs per page; this
+   * was once the cap for the whole side, written when a scan measured one page, so 4 pages at
+   * the default 3 runs (12 per side) rejected the whole Performance part.
+   */
+  runsPerPagePerSide: 10,
+  /** MD-181: Performance runs per side across all pages (config: at most 20 pages × 9 runs). */
+  runsPerSide: 200,
   /** 0b-3 amendment A2: preview-injection entries per engine part. */
   previewInjectionsPerEngine: 10
 };
@@ -25262,7 +25270,16 @@ function checkEngine(part, at, errs) {
     if (!Array.isArray(p.measurements)) errs.push({ path: `${pa}.measurements`, message: "must be an array" });
     else {
       for (const side of ["base", "head"]) {
-        if (p.measurements.filter((m) => isObj2(m) && m.side === side).length > ARTIFACT_LIMITS.runsPerSide) errs.push({ path: `${pa}.measurements`, message: `more than ${ARTIFACT_LIMITS.runsPerSide} ${side} runs` });
+        const runs = p.measurements.filter((m) => isObj2(m) && m.side === side);
+        if (runs.length > ARTIFACT_LIMITS.runsPerSide) errs.push({ path: `${pa}.measurements`, message: `more than ${ARTIFACT_LIMITS.runsPerSide} ${side} runs` });
+        const perPage = /* @__PURE__ */ new Map();
+        for (const m of runs) {
+          const url = typeof m.url === "string" ? m.url : "";
+          perPage.set(url, (perPage.get(url) ?? 0) + 1);
+        }
+        if ([...perPage.values()].some((n) => n > ARTIFACT_LIMITS.runsPerPagePerSide)) {
+          errs.push({ path: `${pa}.measurements`, message: `more than ${ARTIFACT_LIMITS.runsPerPagePerSide} ${side} runs for one page` });
+        }
       }
       p.measurements.forEach((m, i) => {
         const ma = `${pa}.measurements[${i}]`;
@@ -25784,7 +25801,8 @@ var FAILURE_CELL = {
   "browser-unavailable": "\u26AA Failed: browser unavailable",
   "input-unavailable": "\u26AA Failed: input unavailable",
   "budget-exhausted": "\u26AA Failed: time budget exhausted",
-  "browser-mismatch": "\u26AA Failed: browser mismatch"
+  "browser-mismatch": "\u26AA Failed: browser mismatch",
+  "invalid-result": "\u26AA Failed: scan data rejected"
 };
 var SKIP_CELL = {
   "needs-local-build": "\u26AA Needs localBuild"
@@ -26619,6 +26637,11 @@ async function runPublish(ev, deps) {
     const shown = validated.ignoredFields.slice(0, 5).map((p) => p.replace(/[^A-Za-z0-9_.\-[\]?…]/g, "?"));
     deps.log(`Ignored ${validated.ignoredFields.length} field(s) this publisher does not know (a newer scanner?): ${shown.join(", ")}`);
   }
+  const rejectedParts = new Set(validated.rejectedEngines.map((r) => r.index));
+  for (const r of validated.rejectedEngines) {
+    const first = r.errors.slice(0, 3).map((e) => `${e.path.replace(/[^A-Za-z0-9_.\-[\]]/g, "?")}: ${e.message}`).join("; ");
+    deps.log(`Rejected the ${r.engine} result: ${r.errors.length} validation error(s). ${first}`);
+  }
   const mapped = /* @__PURE__ */ new Map();
   for (const part of artifact_.engines) {
     for (const findings of [part.headFindings, part.base?.findings ?? []]) {
@@ -26687,9 +26710,10 @@ async function runPublish(ev, deps) {
   const trustedMergeBaseSha = gh.pull !== null ? await deps.github.mergeBaseOf(gh.pull.base.ref, headSha).catch(() => null) : null;
   const blockingPolicy = await resolveBlockingPolicy(deps, trustedMergeBaseSha);
   const results = [];
-  for (const part of artifact_.engines) {
+  for (const [partIndex, part] of artifact_.engines.entries()) {
     if (part.status === "scan-failed") {
-      results.push(engineResultOf(part.engine, part.engineVersion, "scan-failed", [], part, baselineMissing(artifact_)));
+      const r = engineResultOf(part.engine, part.engineVersion, "scan-failed", [], part, baselineMissing(artifact_));
+      results.push(rejectedParts.has(partIndex) ? { ...r, failureReason: "invalid-result" } : r);
       continue;
     }
     if (part.status === "skipped") {

@@ -27834,7 +27834,14 @@ var ARTIFACT_LIMITS = {
   engines: 7,
   findingsPerEngine: 2e3,
   pagesPerEngine: 200,
-  runsPerSide: 10,
+  /**
+   * MD-181: Performance runs per page and side. The config allows up to 9 runs per page; this
+   * was once the cap for the whole side, written when a scan measured one page, so 4 pages at
+   * the default 3 runs (12 per side) rejected the whole Performance part.
+   */
+  runsPerPagePerSide: 10,
+  /** MD-181: Performance runs per side across all pages (config: at most 20 pages × 9 runs). */
+  runsPerSide: 200,
   /** 0b-3 amendment A2: preview-injection entries per engine part. */
   previewInjectionsPerEngine: 10
 };
@@ -28175,7 +28182,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.9.1";
+var SCANNER_RELEASE = "v1.9.2";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
