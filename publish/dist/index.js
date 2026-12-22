@@ -24385,6 +24385,23 @@ function bundleSummary(report, files, repo, sha) {
     "Largest chunk changes by gzip size",
     ""
   ];
+  if (report.budgets) {
+    lines.splice(-2, 0, "**Advisory budgets \xB7 bytes**", "", ...report.budgets === "invalid" ? ["Invalid mergedelta.budgets.json. Check the limits and names."] : report.budgets.map((b) => "- `" + b.kind + (b.name ? " " + b.name : "") + "` \xB7 " + (b.actual === null ? "Unavailable" : b.actual + (b.actual > b.limit ? " \xB7 Exceeded" : " \xB7 Within limit")) + " (limit " + b.limit + ")"), "");
+  }
+  if (report.lock) {
+    const lock = report.lock;
+    lines.splice(
+      -2,
+      0,
+      "**npm lockfile \xB7 version changes and duplicate installs**",
+      "",
+      ...lock === "unavailable" ? ["Comparison unavailable. Check both npm lockfiles."] : [
+        "Showing " + Math.min(5, lock.total) + " of " + lock.total + " packages. Up to four versions per side.",
+        ...lock.rows.slice(0, 5).map((r) => "- `" + r.name + "` \xB7 " + r.kind + " \xB7 " + (r.before.join(", ") || "\u2014") + " \u2192 " + (r.after.join(", ") || "\u2014") + (r.headCount > 1 ? " (" + r.headCount + " copies)" : "") + (r.base !== null && r.head !== null ? " \xB7 " + delta(r.base, r.head) + " estimated raw" : ""))
+      ],
+      ""
+    );
+  }
   for (const row of report.chunks.slice(0, 5)) {
     lines.push("- `" + row.name + "` \xB7 " + delta(row.base.gzip, row.head.gzip));
   }
@@ -24558,11 +24575,20 @@ function redactFindings(fs) {
 // ../core/src/bundleReport.ts
 var safeLabel = (name) => typeof name === "string" && name.length <= 160 && /^[a-zA-Z0-9_@-][a-zA-Z0-9_@./+-]*$/.test(name) && !name.includes("..") && !name.includes("//") && redactText(name) === name;
 function validBundleReport(value) {
-  const obj = (x, keys) => !!x && typeof x === "object" && !Array.isArray(x) && Object.keys(x).sort().join(" ") === keys;
+  const obj = (x, keys2) => !!x && typeof x === "object" && !Array.isArray(x) && Object.keys(x).sort().join(" ") === keys2;
   const count = (x) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0 && x <= 3e8;
   const size = (x) => obj(x, "brotli gzip raw") && Object.values(x).every(count);
   const rows = (x, check) => Array.isArray(x) && x.length <= 12 && x.every((r) => obj(r, "base head name") && safeLabel(r.name) && check(r.base) && check(r.head));
-  if (!obj(value, "base chunks coverage dependencies head modules") || !size(value.base) || !size(value.head)) return false;
+  const extra = value && typeof value === "object" && Object.hasOwn(value, "budgets");
+  const lock = value && typeof value === "object" && Object.hasOwn(value, "lock");
+  const keys = "base " + (extra ? "budgets " : "") + "chunks coverage dependencies head " + (lock ? "lock " : "") + "modules";
+  if (!obj(value, keys) || !size(value.base) || !size(value.head)) return false;
+  if (extra && value.budgets !== "invalid" && !(Array.isArray(value.budgets) && value.budgets.length > 0 && value.budgets.length <= 12 && value.budgets.every((b) => obj(b, "actual kind limit name") && count(b.limit) && (b.actual === null || count(b.actual)) && ((b.kind === "totalGzip" || b.kind === "increaseGzip") && b.name === "" || (b.kind === "assetGzip" || b.kind === "packageRaw") && safeLabel(b.name))))) return false;
+  const versionList = (vs) => Array.isArray(vs) && vs.length <= 4 && vs.every((s) => safeLabel(s) && /^\d{1,8}\.\d{1,8}\.\d{1,8}(-[A-Za-z0-9.-]{1,32})?$/.test(s));
+  if (lock && value.lock !== "unavailable") {
+    const l = value.lock;
+    if (!obj(l, "rows total") || !count(l.total) || !Array.isArray(l.rows) || l.rows.length !== Math.min(20, Number(l.total)) || !l.rows.every((r) => obj(r, "after base baseCount before head headCount kind name") && safeLabel(r.name) && typeof r.kind === "string" && ["added", "removed", "upgraded", "downgraded", "duplicate", "changed"].includes(r.kind) && versionList(r.before) && versionList(r.after) && count(r.baseCount) && count(r.headCount) && (r.base === null && r.head === null || count(r.base) && count(r.head)))) return false;
+  }
   const c = value.coverage;
   return obj(c, "base baseFiles head headFiles") && Object.values(c).every(count) && Number(c.base) <= Number(c.baseFiles) && Number(c.head) <= Number(c.headFiles) && rows(value.chunks, size) && rows(value.modules, count) && rows(value.dependencies, count);
 }
@@ -24698,6 +24724,171 @@ function mayBlockFor(engine) {
   return engine === "performance";
 }
 
+// ../core/src/fingerprint.ts
+function routeFragmentOf(raw) {
+  try {
+    const hash = new URL(raw).hash;
+    return /^#!?\//.test(hash) ? hash : "";
+  } catch {
+    return "";
+  }
+}
+function normaliseUrl(raw) {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    u.pathname = u.pathname.replace(/\/+$/, "") || "/";
+    const params = [...u.searchParams.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    u.search = params.length ? "?" + new URLSearchParams(params).toString() : "";
+    u.protocol = u.protocol.toLowerCase();
+    u.hostname = u.hostname.toLowerCase();
+    if (u.protocol === "http:" && u.port === "80" || u.protocol === "https:" && u.port === "443") u.port = "";
+    return u.toString();
+  } catch {
+    return raw.toLowerCase().trim();
+  }
+}
+function pageKey(raw) {
+  try {
+    const u = new URL(normaliseUrl(raw));
+    return `${u.pathname}${u.search}${routeFragmentOf(raw)}`;
+  } catch {
+    return normaliseUrl(raw);
+  }
+}
+
+// ../core/src/severity.ts
+function severityRank(s) {
+  return s === "critical" ? 2 : s === "warning" ? 1 : 0;
+}
+function isMoreSevere(head, base) {
+  return severityRank(head) > severityRank(base);
+}
+
+// ../core/src/diff.ts
+var ABSENT_STATUSES = /* @__PURE__ */ new Set([404, 410]);
+function addedPages(basePages, headPages) {
+  const headOk = new Set(headPages.filter((p) => p.success && !isScanUnit(p.url)).map((p) => pageKey(p.url)));
+  const out = /* @__PURE__ */ new Set();
+  for (const p of basePages) {
+    if (p.success || isScanUnit(p.url) || p.failureReason !== "http-error") continue;
+    if (p.httpStatus === void 0 || !ABSENT_STATUSES.has(p.httpStatus)) continue;
+    const key = pageKey(p.url);
+    if (headOk.has(key)) out.add(key);
+  }
+  return out;
+}
+function diffFindings(input) {
+  const headByFp = /* @__PURE__ */ new Map();
+  for (const f of input.headFindings) headByFp.set(f.fingerprint, f);
+  const baselineByFp = /* @__PURE__ */ new Map();
+  for (const f of input.baselineFindings) baselineByFp.set(f.fingerprint, f);
+  const baseScan = indexPages(input.basePages);
+  const headScan = indexPages(input.headPages);
+  const added = addedPages(input.basePages, input.headPages);
+  const pagesNotScanned = input.headPages.filter((r) => !r.success && !isScanUnit(r.url)).map((r) => r.url);
+  const suppressionByFp = /* @__PURE__ */ new Map();
+  for (const s of input.suppressions) {
+    if (!isSuppressionActive(s, input)) continue;
+    suppressionByFp.set(s.fingerprint, s);
+  }
+  const newFindings = [];
+  const resolvedFindings = [];
+  const falseResolvedFindings = [];
+  const unchangedFindings = [];
+  const worsenedFindings = [];
+  const suppressedFindings = [];
+  const notComparableFindings = [];
+  for (const [fp, head] of headByFp) {
+    const suppression = suppressionByFp.get(fp);
+    if (suppression) {
+      suppressedFindings.push({ fingerprint: fp, classification: "suppressed", finding: head, suppression });
+      continue;
+    }
+    const base = baselineByFp.get(fp);
+    if (base === void 0) {
+      const p = normalisePageUrl(head.pageUrl);
+      if (pageWasScanned(head.pageUrl, baseScan, input.basePages.length, head.scanUnit) || p !== null && head.scanUnit === void 0 && added.has(pageKey(p))) {
+        newFindings.push({ fingerprint: fp, classification: "new", finding: head });
+      } else {
+        notComparableFindings.push({ fingerprint: fp, classification: "not-comparable", finding: head });
+      }
+      continue;
+    }
+    if (isMoreSevere(head.severity, base.severity)) {
+      worsenedFindings.push({ fingerprint: fp, classification: "worsened", finding: head, baseSeverity: base.severity });
+    } else {
+      unchangedFindings.push({ fingerprint: fp, classification: "unchanged", finding: head, baseSeverity: base.severity });
+    }
+  }
+  for (const [fp, base] of baselineByFp) {
+    if (headByFp.has(fp)) continue;
+    if (pageWasScanned(base.pageUrl, headScan, input.headPages.length, base.scanUnit)) {
+      resolvedFindings.push({ fingerprint: fp, classification: "resolved", finding: base });
+    } else {
+      falseResolvedFindings.push({ fingerprint: fp, classification: "false-resolved", finding: base });
+    }
+  }
+  const newCriticalCount = newFindings.filter((d) => d.finding.severity === "critical").length;
+  return {
+    newFindings,
+    resolvedFindings,
+    falseResolvedFindings,
+    unchangedFindings,
+    worsenedFindings,
+    suppressedFindings,
+    notComparableFindings,
+    newCriticalCount,
+    resolvedCount: resolvedFindings.length,
+    falseResolvedCount: falseResolvedFindings.length,
+    worsenedCount: worsenedFindings.length,
+    notComparableCount: notComparableFindings.length,
+    pagesNotScanned
+  };
+}
+function indexPages(pages) {
+  const m = /* @__PURE__ */ new Map();
+  for (const r of pages) m.set(isScanUnit(r.url) ? r.url : pageKey(r.url), r.success);
+  return m;
+}
+function isScanUnit(url) {
+  return url.startsWith("unit:");
+}
+function pageWasScanned(pageUrl, scanByPage, scanResultCount, scanUnit) {
+  if (scanUnit !== void 0 && scanByPage.get(`unit:${scanUnit}`) === false) return false;
+  const p = normalisePageUrl(pageUrl);
+  if (p === null) return true;
+  if (scanResultCount === 0) return true;
+  const success = scanByPage.get(pageKey(p));
+  if (success === void 0) return false;
+  return success;
+}
+function normalisePageUrl(pageUrl) {
+  if (pageUrl === null || pageUrl === "" || pageUrl === "*") return null;
+  return pageUrl;
+}
+function isSuppressionActive(s, input) {
+  if (s.engine !== input.engine) return false;
+  if (s.revokedAt !== null && s.revokedAt !== void 0) return false;
+  if (s.expiresAt !== null && s.expiresAt !== void 0) {
+    const expiry = new Date(s.expiresAt);
+    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= input.now.getTime()) return false;
+  }
+  if (s.scope === "repo") return true;
+  if (s.scope === "branch") return s.branch !== null && s.branch === input.branch;
+  if (s.scope === "pr") return s.prNumber !== null && s.prNumber === input.prNumber;
+  return false;
+}
+function toClassified(d) {
+  const groups = [d.newFindings, d.worsenedFindings, d.notComparableFindings, d.unchangedFindings, d.suppressedFindings, d.resolvedFindings, d.falseResolvedFindings];
+  return groups.flat().map((x) => ({
+    classification: x.classification,
+    finding: x.finding,
+    ...x.baseSeverity ? { baseSeverity: x.baseSeverity } : {},
+    ...x.suppression ? { suppressionId: x.suppression.id } : {}
+  }));
+}
+
 // ../core/src/run.ts
 var SIZE_UNAVAILABLE_REASON = "regression size unavailable";
 function pagePathOf(url) {
@@ -24773,7 +24964,8 @@ function engineOutcome(r) {
     }
   }
   if (r.headPages.some((p) => !p.success && !p.url.startsWith("unit:"))) reasons.push("some pages were not scanned");
-  if (r.basePages.some((p) => !p.success && !p.url.startsWith("unit:"))) reasons.push("some base pages were not scanned");
+  const added = addedPages(r.basePages, r.headPages);
+  if (r.basePages.some((p) => !p.success && !p.url.startsWith("unit:") && !added.has(pageKey(p.url)))) reasons.push("some base pages were not scanned");
   if (r.inconclusive.length) reasons.push(`${r.inconclusive.length} metric(s) inconclusive`);
   if (needsReview.some((n) => !n.sizeUnavailable)) {
     reasons.push(possibleReasonFor(needsReview));
@@ -24925,8 +25117,38 @@ var ENGINE_SKIP_REASONS = /* @__PURE__ */ new Set(["disabled", "not-built", "nee
 function isObj2(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+var IGNORED_LIMIT = 50;
+var ignoredFields = [];
+var RESERVED_ARTIFACT_FIELDS = /* @__PURE__ */ new Set([
+  "baseline",
+  "baselineValid",
+  "baselineValidity",
+  "mayBlock",
+  "blockOn",
+  "blocking",
+  "verdict",
+  "conclusion",
+  "classification",
+  "verified",
+  "verification",
+  "resolved",
+  "suppressed"
+]);
+function safeFieldName(k) {
+  const s = k.replace(/[^A-Za-z0-9_-]/g, "?");
+  if (s.length === 0) return "?";
+  return s.length > 40 ? `${s.slice(0, 40)}\u2026` : s;
+}
 function unknownKeys(o, allowed, at, errs) {
-  for (const k of Object.keys(o)) if (!allowed.includes(k)) errs.push({ path: `${at}.${k}`, message: "unknown field" });
+  for (const k of Object.keys(o)) {
+    if (allowed.includes(k)) continue;
+    delete o[k];
+    if (RESERVED_ARTIFACT_FIELDS.has(k)) {
+      errs.push({ path: `${at}.${k}`, message: "reserved field: decided by the publisher, not the scan" });
+      continue;
+    }
+    if (ignoredFields.length < IGNORED_LIMIT) ignoredFields.push(`${at}.${safeFieldName(k)}`);
+  }
 }
 function isInt(v, min) {
   return typeof v === "number" && Number.isInteger(v) && v >= min;
@@ -24946,7 +25168,10 @@ function checkPages(v, at, errs) {
       errs.push({ path: pa, message: "must be an object" });
       return;
     }
-    unknownKeys(p, ["url", "success", "failureReason"], pa, errs);
+    unknownKeys(p, ["url", "success", "failureReason", "httpStatus"], pa, errs);
+    if (p.httpStatus !== void 0 && !(isInt(p.httpStatus, 100) && p.httpStatus <= 599 && p.failureReason === "http-error" && p.success === false)) {
+      errs.push({ path: `${pa}.httpStatus`, message: "integer 100\u2013599, only on an http-error page" });
+    }
     if (typeof p.url !== "string" || p.url.length === 0 || p.url.length > 2048) errs.push({ path: `${pa}.url`, message: "1\u20132048 chars" });
     if (typeof p.success !== "boolean") errs.push({ path: `${pa}.success`, message: "boolean" });
     if (p.failureReason !== void 0 && !PAGE_FAILURES.has(p.failureReason)) errs.push({ path: `${pa}.failureReason`, message: "unknown reason" });
@@ -25114,6 +25339,7 @@ function validateArtifact(raw) {
   } catch {
     return { ok: false, errors: [{ path: "artifact", message: "not valid JSON" }] };
   }
+  ignoredFields = [];
   const errs = [];
   if (!isObj2(a)) return { ok: false, errors: [{ path: "artifact", message: "must be an object" }] };
   unknownKeys(a, ["schemaVersion", "findingSchemaVersion", "fingerprintVersion", "tool", "run", "configHash", "engines", "baselineDeploymentSha"], "artifact", errs);
@@ -25165,7 +25391,7 @@ function validateArtifact(raw) {
     rejectedEngines.push({ index: i, engine, errors: pe });
     return { engine, engineVersion: typeof p.engineVersion === "string" ? p.engineVersion.slice(0, 40) : "unknown", status: "scan-failed", headPages: [], headFindings: [] };
   });
-  return { ok: true, artifact: { ...a, engines }, rejectedEngines };
+  return { ok: true, artifact: { ...a, engines }, rejectedEngines, ignoredFields: [...ignoredFields] };
 }
 function checkArtifactIdentity(a, trusted) {
   const errs = [];
@@ -25184,157 +25410,6 @@ var ENGINE_LABEL_OF = {
   bundle: "Bundle",
   i18n: "i18n"
 };
-
-// ../core/src/fingerprint.ts
-function routeFragmentOf(raw) {
-  try {
-    const hash = new URL(raw).hash;
-    return /^#!?\//.test(hash) ? hash : "";
-  } catch {
-    return "";
-  }
-}
-function normaliseUrl(raw) {
-  try {
-    const u = new URL(raw);
-    u.hash = "";
-    u.pathname = u.pathname.replace(/\/+$/, "") || "/";
-    const params = [...u.searchParams.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    u.search = params.length ? "?" + new URLSearchParams(params).toString() : "";
-    u.protocol = u.protocol.toLowerCase();
-    u.hostname = u.hostname.toLowerCase();
-    if (u.protocol === "http:" && u.port === "80" || u.protocol === "https:" && u.port === "443") u.port = "";
-    return u.toString();
-  } catch {
-    return raw.toLowerCase().trim();
-  }
-}
-function pageKey(raw) {
-  try {
-    const u = new URL(normaliseUrl(raw));
-    return `${u.pathname}${u.search}${routeFragmentOf(raw)}`;
-  } catch {
-    return normaliseUrl(raw);
-  }
-}
-
-// ../core/src/severity.ts
-function severityRank(s) {
-  return s === "critical" ? 2 : s === "warning" ? 1 : 0;
-}
-function isMoreSevere(head, base) {
-  return severityRank(head) > severityRank(base);
-}
-
-// ../core/src/diff.ts
-function diffFindings(input) {
-  const headByFp = /* @__PURE__ */ new Map();
-  for (const f of input.headFindings) headByFp.set(f.fingerprint, f);
-  const baselineByFp = /* @__PURE__ */ new Map();
-  for (const f of input.baselineFindings) baselineByFp.set(f.fingerprint, f);
-  const baseScan = indexPages(input.basePages);
-  const headScan = indexPages(input.headPages);
-  const pagesNotScanned = input.headPages.filter((r) => !r.success && !isScanUnit(r.url)).map((r) => r.url);
-  const suppressionByFp = /* @__PURE__ */ new Map();
-  for (const s of input.suppressions) {
-    if (!isSuppressionActive(s, input)) continue;
-    suppressionByFp.set(s.fingerprint, s);
-  }
-  const newFindings = [];
-  const resolvedFindings = [];
-  const falseResolvedFindings = [];
-  const unchangedFindings = [];
-  const worsenedFindings = [];
-  const suppressedFindings = [];
-  const notComparableFindings = [];
-  for (const [fp, head] of headByFp) {
-    const suppression = suppressionByFp.get(fp);
-    if (suppression) {
-      suppressedFindings.push({ fingerprint: fp, classification: "suppressed", finding: head, suppression });
-      continue;
-    }
-    const base = baselineByFp.get(fp);
-    if (base === void 0) {
-      if (pageWasScanned(head.pageUrl, baseScan, input.basePages.length, head.scanUnit)) {
-        newFindings.push({ fingerprint: fp, classification: "new", finding: head });
-      } else {
-        notComparableFindings.push({ fingerprint: fp, classification: "not-comparable", finding: head });
-      }
-      continue;
-    }
-    if (isMoreSevere(head.severity, base.severity)) {
-      worsenedFindings.push({ fingerprint: fp, classification: "worsened", finding: head, baseSeverity: base.severity });
-    } else {
-      unchangedFindings.push({ fingerprint: fp, classification: "unchanged", finding: head, baseSeverity: base.severity });
-    }
-  }
-  for (const [fp, base] of baselineByFp) {
-    if (headByFp.has(fp)) continue;
-    if (pageWasScanned(base.pageUrl, headScan, input.headPages.length, base.scanUnit)) {
-      resolvedFindings.push({ fingerprint: fp, classification: "resolved", finding: base });
-    } else {
-      falseResolvedFindings.push({ fingerprint: fp, classification: "false-resolved", finding: base });
-    }
-  }
-  const newCriticalCount = newFindings.filter((d) => d.finding.severity === "critical").length;
-  return {
-    newFindings,
-    resolvedFindings,
-    falseResolvedFindings,
-    unchangedFindings,
-    worsenedFindings,
-    suppressedFindings,
-    notComparableFindings,
-    newCriticalCount,
-    resolvedCount: resolvedFindings.length,
-    falseResolvedCount: falseResolvedFindings.length,
-    worsenedCount: worsenedFindings.length,
-    notComparableCount: notComparableFindings.length,
-    pagesNotScanned
-  };
-}
-function indexPages(pages) {
-  const m = /* @__PURE__ */ new Map();
-  for (const r of pages) m.set(isScanUnit(r.url) ? r.url : pageKey(r.url), r.success);
-  return m;
-}
-function isScanUnit(url) {
-  return url.startsWith("unit:");
-}
-function pageWasScanned(pageUrl, scanByPage, scanResultCount, scanUnit) {
-  if (scanUnit !== void 0 && scanByPage.get(`unit:${scanUnit}`) === false) return false;
-  const p = normalisePageUrl(pageUrl);
-  if (p === null) return true;
-  if (scanResultCount === 0) return true;
-  const success = scanByPage.get(pageKey(p));
-  if (success === void 0) return false;
-  return success;
-}
-function normalisePageUrl(pageUrl) {
-  if (pageUrl === null || pageUrl === "" || pageUrl === "*") return null;
-  return pageUrl;
-}
-function isSuppressionActive(s, input) {
-  if (s.engine !== input.engine) return false;
-  if (s.revokedAt !== null && s.revokedAt !== void 0) return false;
-  if (s.expiresAt !== null && s.expiresAt !== void 0) {
-    const expiry = new Date(s.expiresAt);
-    if (Number.isNaN(expiry.getTime()) || expiry.getTime() <= input.now.getTime()) return false;
-  }
-  if (s.scope === "repo") return true;
-  if (s.scope === "branch") return s.branch !== null && s.branch === input.branch;
-  if (s.scope === "pr") return s.prNumber !== null && s.prNumber === input.prNumber;
-  return false;
-}
-function toClassified(d) {
-  const groups = [d.newFindings, d.worsenedFindings, d.notComparableFindings, d.unchangedFindings, d.suppressedFindings, d.resolvedFindings, d.falseResolvedFindings];
-  return groups.flat().map((x) => ({
-    classification: x.classification,
-    finding: x.finding,
-    ...x.baseSeverity ? { baseSeverity: x.baseSeverity } : {},
-    ...x.suppression ? { suppressionId: x.suppression.id } : {}
-  }));
-}
 
 // src/selectorDiff.ts
 var SOURCE = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|html?|astro|vue|svelte)$/i;
@@ -25471,7 +25546,11 @@ function orderFindings(items) {
 function displayUrl(raw) {
   try {
     const u = new URL(raw);
-    if (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]") return `${u.pathname}${u.search}`;
+    const trim = u.pathname !== "/" && u.pathname.endsWith("/");
+    if (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]") {
+      return `${trim ? u.pathname.replace(/\/+$/, "") : u.pathname}${u.search}`;
+    }
+    if (trim) return raw.replace(/\/+(?=[?#]|$)/, "");
   } catch {
   }
   return raw;
@@ -25648,8 +25727,11 @@ function sinceLastPushSection(delta2, reportUrl) {
     if (e.status === "unable-to-verify") return `- \u26AA **Unable to verify:** ${sincePushSubject(e)}${e.reason === null ? "" : `: ${esc(e.reason, 160)}`}`;
     return `- \u2705 **Verified fixed:** ${sincePushSubject(e)}`;
   });
-  const shown = lines.slice(0, SINCE_PUSH_MAX_LINES);
-  const more = lines.length - shown.length;
+  const counts2 = /* @__PURE__ */ new Map();
+  for (const l of lines) counts2.set(l, (counts2.get(l) ?? 0) + 1);
+  const grouped = [...counts2].map(([l, n]) => n > 1 ? `${l} (\xD7${n})` : l);
+  const shown = grouped.slice(0, SINCE_PUSH_MAX_LINES);
+  const more = grouped.length - shown.length;
   const heading = `### Since the last push (${code(delta2.previousHeadSha.slice(0, 7), 7)})${delta2.previousUnverified ? " (the last push was unverified)" : ""}`;
   const out = [heading, "", ...shown];
   if (more > 0) out.push(`- \u2026and ${more} more in the ${link("full report", reportUrl)}`);
@@ -25662,7 +25744,8 @@ function sinceLastPushSummaryLine(delta2) {
 }
 function baselineCell(r) {
   const b = r.baseline;
-  const sha = b.baseSha ? code(b.baseSha.slice(0, 7)) : "";
+  if (!b.baseSha && r.status !== "compared") return "\u2014";
+  const sha = b.baseSha ? code(b.baseSha.slice(0, 7)) : "_(commit unknown)_";
   switch (b.mode) {
     case "strict-paired":
       return `merge-base build ${sha}`;
@@ -26203,7 +26286,7 @@ function decideMetric(metric, base, head, minRuns = MIN_RUNS) {
 
 // ../../src/config/parseConfig.ts
 var MAX_PAGES = 20;
-var DEFAULT_LESSONS = "https://webperformancelearn.com/lessons";
+var DEFAULT_LESSONS = "";
 var KNOWN_KEYS = ["version", "pages", "runs", "formFactor", "budgetFile", "failOn", "comment", "lessonBaseUrl", "localBuild", "engines", "blocking"];
 var ENGINE_IDS = ["a11y", "seo", "security", "links", "bundle", "i18n"];
 var BLOCKING_METRIC_IDS = ["TBT", "CLS"];
@@ -26532,6 +26615,10 @@ async function runPublish(ev, deps) {
   const validated = validateArtifact(raw);
   if (!validated.ok) return rejectedRun(ev, deps, claimedPr, `artifact invalid: ${validated.errors[0]?.path ?? ""} ${validated.errors[0]?.message ?? ""}`);
   const artifact_ = validated.artifact;
+  if (validated.ignoredFields.length) {
+    const shown = validated.ignoredFields.slice(0, 5).map((p) => p.replace(/[^A-Za-z0-9_.\-[\]?…]/g, "?"));
+    deps.log(`Ignored ${validated.ignoredFields.length} field(s) this publisher does not know (a newer scanner?): ${shown.join(", ")}`);
+  }
   const mapped = /* @__PURE__ */ new Map();
   for (const part of artifact_.engines) {
     for (const findings of [part.headFindings, part.base?.findings ?? []]) {
@@ -27205,13 +27292,20 @@ function lcpBreakdownOf(part) {
     phase("Resource load duration", (b) => b.loadDuration),
     phase("Element render delay", (b) => b.renderDelay)
   ];
-  const dominant = phases.reduce((a, b) => b.change > a.change ? b : a);
   return {
     pageUrl: pageUrlOf(part),
     selector,
     phases,
-    dominantPhase: dominant.change > 0 ? dominant.label : null
+    dominantPhase: dominantPhaseOf(phases)
   };
+}
+var DOMINANT_PHASE_FLOOR_MS = 20;
+function dominantPhaseOf(phases) {
+  const rising = phases.filter((p) => p.change > 0);
+  if (rising.length === 0) return null;
+  const total = rising.reduce((sum, p) => sum + p.change, 0);
+  const top = rising.reduce((a, b) => b.change > a.change ? b : a);
+  return top.change >= DOMINANT_PHASE_FLOOR_MS && top.change > total / 2 ? top.label : null;
 }
 function inconclusiveMetricsOf(part) {
   if (part === null) return [];
