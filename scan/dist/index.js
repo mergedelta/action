@@ -28182,7 +28182,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.9.2";
+var SCANNER_RELEASE = "v1.9.3";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -31934,7 +31934,9 @@ function bandChecks(m, readFile3) {
       fix: "Set sourcemap: false in production builds, or use hidden source maps kept out of the output.",
       impact: "high",
       kind: "cause",
-      chunkName: m.mapFiles[0].chunk,
+      // MD-182: a build-wide finding. No chunkName, so the adapter fingerprints it as 'global'
+      // (like size.ts). The first map's hashed file name changed with every JS change, which
+      // made the same warning look new and resolved at once.
       assetName: m.mapFiles.map((f) => f.path).slice(0, 5).join(", "),
       effort: "low",
       helpUrl: "https://vitejs.dev/config/build-options.html#build-sourcemap",
