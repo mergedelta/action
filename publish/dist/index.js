@@ -26063,6 +26063,7 @@ var SETUP_LABEL = {
 function setupLabel(s) {
   return SETUP_LABEL[s] ?? s;
 }
+var REIDENTIFIED_BUNDLE_RULES = /* @__PURE__ */ new Set(["source-maps-in-prod"]);
 var ABSOLUTE_RULES = /* @__PURE__ */ new Set(["budget-exceeded"]);
 var ENGINE_STATE_REASON = {
   "scan-failed": "the scan did not complete",
@@ -26126,6 +26127,7 @@ function entryOf(f, engine, status, reasonKind, reason, currentDelta = null) {
 function pushDelta(previous, current, ctx) {
   const inconclusive = new Set((ctx.inconclusive ?? []).map((i) => `${i.pagePath}\0${i.metric}`));
   const entries = [];
+  const matchedByRule = /* @__PURE__ */ new Set();
   for (const prevEngine of previous.engines) {
     for (const f of prevEngine.findings) {
       if (ctx.unverified) {
@@ -26192,6 +26194,22 @@ function pushDelta(previous, current, ctx) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "merge-base-moved", "main moved, so the comparison base changed"));
         continue;
       }
+      if (prevEngine.engine === "bundle" && REIDENTIFIED_BUNDLE_RULES.has(f.ruleId) && sameFingerprint.every((c) => c.classification === "resolved")) {
+        const byRule = r.findings.filter((c) => c.finding.ruleId === f.ruleId);
+        for (const c of byRule) matchedByRule.add(c.finding.fingerprint);
+        if (byRule.some((c) => c.classification === "new" || c.classification === "worsened")) {
+          entries.push(entryOf(f, prevEngine.engine, "still-present", null, null));
+          continue;
+        }
+        if (byRule.some((c) => c.classification === "unchanged")) {
+          entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "unchanged-on-base", "now also present on the base branch"));
+          continue;
+        }
+        if (byRule.some((c) => c.classification === "false-resolved" || c.classification === "not-comparable" || c.classification === "suppressed")) {
+          entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "not-comparable", "not comparable"));
+          continue;
+        }
+      }
       if (prevEngine.engine !== "performance" && sameFingerprint.some((c) => c.classification === "unchanged")) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "unchanged-on-base", "now also present on the base branch"));
         continue;
@@ -26206,6 +26224,7 @@ function pushDelta(previous, current, ctx) {
       if (c.classification !== "new" && c.classification !== "worsened") continue;
       if (isPerformanceCause(r.engine, c.finding.kind)) continue;
       if (previousFingerprints.has(c.finding.fingerprint)) continue;
+      if (matchedByRule.has(c.finding.fingerprint)) continue;
       newSincePrevious.push({
         fingerprint: c.finding.fingerprint,
         engine: r.engine,
