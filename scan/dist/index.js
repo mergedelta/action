@@ -17839,8 +17839,8 @@ var require_lib = __commonJS({
       _performExponentialBackoff(retryNumber) {
         return __awaiter(this, void 0, void 0, function* () {
           retryNumber = Math.min(ExponentialBackoffCeiling, retryNumber);
-          const ms2 = ExponentialBackoffTimeSlice * Math.pow(2, retryNumber);
-          return new Promise((resolve2) => setTimeout(() => resolve2(), ms2));
+          const ms3 = ExponentialBackoffTimeSlice * Math.pow(2, retryNumber);
+          return new Promise((resolve2) => setTimeout(() => resolve2(), ms3));
         });
       }
       _processResponse(res, options) {
@@ -25367,11 +25367,11 @@ function parseLighthouse(json2) {
     if (mode === "notApplicable" || mode === "error" || mode === "manual") continue;
     const d = a.details && typeof a.details === "object" ? a.details : {};
     const items = Array.isArray(d.items) ? d.items : [];
-    const ms2 = {};
+    const ms3 = {};
     if (a.metricSavings && typeof a.metricSavings === "object") {
       for (const k in a.metricSavings) {
         const v = num(a.metricSavings[k]);
-        if (v) ms2[k] = v;
+        if (v) ms3[k] = v;
       }
     }
     audits.push({
@@ -25384,7 +25384,7 @@ function parseLighthouse(json2) {
       group: group[id] || "",
       savingsMs: num(d.overallSavingsMs),
       savingsBytes: num(d.overallSavingsBytes),
-      metricSavings: ms2,
+      metricSavings: ms3,
       items: items.map(label).filter(Boolean).slice(0, 4),
       count: items.length
     });
@@ -26814,7 +26814,7 @@ function parseTrace(json2, options) {
     }
   }
   if (!isFinite(t0)) t0 = mainEvents.length ? Math.min(...mainEvents.map((e) => e.ts)) : 0;
-  const ms2 = (ts) => (ts - t0) / 1e3;
+  const ms3 = (ts) => (ts - t0) / 1e3;
   mainEvents.sort((a, b) => a.ts - b.ts || b.dur - a.dur);
   const tasks = [];
   const stack = [];
@@ -26851,8 +26851,8 @@ function parseTrace(json2, options) {
     const inheritedUrl = parent ? parent.url : "";
     if (isTask) {
       curTask = {
-        start: ms2(e.ts),
-        end: ms2(e.ts + e.dur),
+        start: ms3(e.ts),
+        end: ms3(e.ts + e.dur),
         dur: e.dur / 1e3,
         cats: {},
         scripts: /* @__PURE__ */ new Map(),
@@ -26862,8 +26862,8 @@ function parseTrace(json2, options) {
       tasks.push(curTask);
     } else if (!parent && e.dur > 0) {
       curTask = {
-        start: ms2(e.ts),
-        end: ms2(e.ts + e.dur),
+        start: ms3(e.ts),
+        end: ms3(e.ts + e.dur),
         dur: e.dur / 1e3,
         cats: {},
         scripts: /* @__PURE__ */ new Map(),
@@ -26917,10 +26917,10 @@ function parseTrace(json2, options) {
     if (e.pid !== mpid) continue;
     const d = e.args && (e.args.data || e.args) || {};
     if (e.name === "firstContentfulPaint" && fcp === null && e.ts >= t0) {
-      fcp = ms2(e.ts);
+      fcp = ms3(e.ts);
     } else if (e.name === "largestContentfulPaint::Candidate" && e.ts >= t0 && d.isMainFrame !== false) {
       lcps.push({
-        t: ms2(e.ts),
+        t: ms3(e.ts),
         size: d.size || 0,
         type: d.type || "",
         node: d.nodeName || "",
@@ -26930,7 +26930,7 @@ function parseTrace(json2, options) {
     } else if (e.name === "LayoutShift" && e.ts >= t0) {
       const sd = d.data || d;
       shifts.push({
-        t: ms2(e.ts),
+        t: ms3(e.ts),
         score: sd.weighted_score_delta != null ? sd.weighted_score_delta : sd.score || 0,
         input: !!sd.had_recent_input
       });
@@ -26940,7 +26940,7 @@ function parseTrace(json2, options) {
         d.requestId,
         Object.assign(r, {
           url: d.url,
-          start: ms2(e.ts),
+          start: ms3(e.ts),
           prio: d.priority || "",
           method: d.requestMethod || "GET",
           initiator: d.initiator ? d.initiator.type || "" : ""
@@ -26951,7 +26951,7 @@ function parseTrace(json2, options) {
       reqs.set(
         d.requestId,
         Object.assign(r, {
-          resp: ms2(e.ts),
+          resp: ms3(e.ts),
           mime: d.mimeType || "",
           status: d.statusCode,
           cached: !!d.fromCache,
@@ -26963,7 +26963,7 @@ function parseTrace(json2, options) {
       reqs.set(
         d.requestId,
         Object.assign(r, {
-          end: ms2(d.finishTime ? d.finishTime * 1e6 : e.ts),
+          end: ms3(d.finishTime ? d.finishTime * 1e6 : e.ts),
           bytes: d.encodedDataLength || 0
         })
       );
@@ -26971,7 +26971,7 @@ function parseTrace(json2, options) {
       const ed = e.args && e.args.data || {};
       if (ed.interactionId) {
         const rec = {
-          t: ms2(e.ts),
+          t: ms3(e.ts),
           type: ed.type || "",
           dur: ed.duration || 0,
           ts: ed.timeStamp,
@@ -27414,10 +27414,10 @@ function vendorCosts(s, pageUrl) {
     }
     return c;
   };
-  for (const [url, ms2] of s.scripts) {
+  for (const [url, ms3] of s.scripts) {
     const vendor = vendorOf(url);
     if (vendor === null) continue;
-    touch(vendor).scriptMs += ms2;
+    touch(vendor).scriptMs += ms3;
   }
   for (const r of s.requests) {
     const vendor = vendorOf(r.url);
@@ -27708,26 +27708,117 @@ function redactEvidence(e) {
   const label2 = redactText(next.label);
   return { ...next, label: label2, ...value !== next.value ? { value } : {}, ...selector !== void 0 ? { selector } : {}, ...url !== void 0 ? { url } : {} };
 }
+function sanitizeDiagnosticUrl(raw) {
+  if (typeof raw !== "string" || raw === "") return null;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const out = redactText(`${u.protocol}//${u.host}${u.pathname}`);
+  return out.length <= 2048 ? out : null;
+}
+function redactDiagnostics(d) {
+  if (d.lcp === void 0) return d;
+  const run = (r) => {
+    const resourceUrl = sanitizeDiagnosticUrl(r.resourceUrl);
+    return {
+      ...r,
+      element: r.element === null ? null : redactText(r.element),
+      resourceUrl,
+      resourceStatus: resourceUrl === null ? null : r.resourceStatus,
+      resourceBytes: resourceUrl === null ? null : r.resourceBytes
+    };
+  };
+  return { ...d, lcp: { ...d.lcp, base: d.lcp.base.map(run), head: d.lcp.head.map(run) } };
+}
 function redactFinding(f) {
   return {
     ...f,
     title: redactText(f.title),
     explanation: redactText(f.explanation),
     ...f.fix !== void 0 ? { fix: redactText(f.fix) } : {},
-    evidence: f.evidence.map(redactEvidence)
+    evidence: f.evidence.map(redactEvidence),
+    ...f.diagnostics !== void 0 ? { diagnostics: redactDiagnostics(f.diagnostics) } : {}
   };
 }
 function redactFindings(fs) {
   return fs.map(redactFinding);
 }
 
-// ../core/src/bundleReport.ts
-var safeLabel = (name) => typeof name === "string" && name.length <= 160 && /^[a-zA-Z0-9_@-][a-zA-Z0-9_@./+-]*$/.test(name) && !name.includes("..") && !name.includes("//") && redactText(name) === name;
-
 // ../core/src/finding.ts
 var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18n"];
 var FINDING_SCHEMA_VERSION = 1;
 var FINGERPRINT_VERSION = 2;
+var LCP_PHASES = ["timeToFirstByte", "resourceLoadDelay", "resourceLoadDuration", "elementRenderDelay"];
+var MAX_DIAGNOSTIC_RUNS = 10;
+
+// ../../src/lcp/lcpBreakdown.ts
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var ms2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 36e5 ? Math.round(v * 10) / 10 : null;
+function phasesOf(audit) {
+  const out = Object.fromEntries(LCP_PHASES.map((p) => [p, null]));
+  const items = isObj(audit) && isObj(audit.details) && Array.isArray(audit.details.items) ? audit.details.items : [];
+  for (const block of items) {
+    if (!isObj(block) || block.type !== "table" || !Array.isArray(block.items)) continue;
+    for (const row of block.items) {
+      if (isObj(row) && typeof row.subpart === "string" && LCP_PHASES.includes(row.subpart)) {
+        out[row.subpart] = ms2(row.duration);
+      }
+    }
+  }
+  return out;
+}
+function requestsOf(audit) {
+  const items = isObj(audit) && isObj(audit.details) && Array.isArray(audit.details.items) ? audit.details.items : [];
+  return items.filter((it) => isObj(it) && typeof it.url === "string").map((it) => ({ url: it.url, transferSize: it.transferSize }));
+}
+function lcpRunOf(lhr, pageUrl) {
+  const r = isObj(lhr) ? lhr : {};
+  const audits = isObj(r.audits) ? r.audits : {};
+  const metricsItem = isObj(audits.metrics) && isObj(audits.metrics.details) && Array.isArray(audits.metrics.details.items) ? audits.metrics.details.items[0] : void 0;
+  const settings = isObj(r.configSettings) ? r.configSettings : {};
+  const lcpAudit = audits["largest-contentful-paint"];
+  let element = null;
+  let resourceUrl = null;
+  let resourceStatus = null;
+  let resourceBytes = null;
+  try {
+    const lcp = causeSignalsOf(lhr, pageUrl).lcp;
+    if (lcp !== null) {
+      element = redactText(lcp.selector).slice(0, 500);
+      if (lcp.url !== null) {
+        const identity = resourceIdentity(lcp.url, pageUrl);
+        const request = requestsOf(audits["network-requests"]).find((q) => resourceIdentity(q.url, pageUrl) === identity);
+        resourceUrl = sanitizeDiagnosticUrl(lcp.url);
+        if (resourceUrl !== null) {
+          resourceStatus = request !== void 0 ? "request" : "html-candidate";
+          const bytes = request?.transferSize;
+          resourceBytes = request !== void 0 && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+        }
+      }
+    }
+  } catch {
+  }
+  return {
+    observedLcpMs: isObj(metricsItem) ? ms2(metricsItem.observedLargestContentfulPaint) : null,
+    phases: phasesOf(audits["lcp-breakdown-insight"]),
+    reportedLcpMs: isObj(lcpAudit) ? ms2(lcpAudit.numericValue) : null,
+    throttlingMethod: typeof settings.throttlingMethod === "string" && /^[a-z]{1,20}$/.test(settings.throttlingMethod) ? settings.throttlingMethod : null,
+    element,
+    resourceUrl,
+    resourceStatus,
+    resourceBytes
+  };
+}
+function withLcpDiagnostics(findings, base, head) {
+  return findings.map((f) => f.ruleId === "lab-regression" && f.metric === "LCP" ? { ...f, diagnostics: { ...f.diagnostics ?? {}, lcp: { base: base.slice(0, MAX_DIAGNOSTIC_RUNS), head: head.slice(0, MAX_DIAGNOSTIC_RUNS) } } } : f);
+}
+
+// ../core/src/bundleReport.ts
+var safeLabel = (name) => typeof name === "string" && name.length <= 160 && /^[a-zA-Z0-9_@-][a-zA-Z0-9_@./+-]*$/.test(name) && !name.includes("..") && !name.includes("//") && redactText(name) === name;
 
 // ../core/src/fingerprint.ts
 var import_node_crypto = require("node:crypto");
@@ -28182,7 +28273,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.9.3";
+var SCANNER_RELEASE = "v1.10.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -28457,12 +28548,12 @@ function lockReport(base, head, a, b) {
 
 // src/engines/settle.ts
 var CLOSE_LIMIT_MS = 5e3;
-async function settleWithin(p, ms2 = CLOSE_LIMIT_MS) {
+async function settleWithin(p, ms3 = CLOSE_LIMIT_MS) {
   let timer;
   await Promise.race([
     p.then(() => void 0, () => void 0),
     new Promise((r) => {
-      timer = setTimeout(r, ms2);
+      timer = setTimeout(r, ms3);
     })
   ]);
   clearTimeout(timer);
@@ -29931,10 +30022,10 @@ function toFindings2(natives, ctx) {
 
 // src/engines/seo.ts
 var SNAPSHOT_TIMEOUT_MS = 1e3;
-function withinMs(p, ms2) {
+function withinMs(p, ms3) {
   let t;
   return Promise.race([p, new Promise((_, rej) => {
-    t = setTimeout(() => rej(new Error("snapshot timeout")), ms2);
+    t = setTimeout(() => rej(new Error("snapshot timeout")), ms3);
   })]).finally(() => clearTimeout(t));
 }
 function isSnapshot(d) {
@@ -31290,8 +31381,8 @@ function downgradeExternal(f) {
   if (soft || networkish) return { ...base, severity: "info" };
   return { ...base, severity: f.severity === "critical" ? "warning" : f.severity };
 }
-function deadline(ms2, parent) {
-  const signals = [AbortSignal.timeout(Math.max(0, ms2))];
+function deadline(ms3, parent) {
+  const signals = [AbortSignal.timeout(Math.max(0, ms3))];
   if (parent !== void 0) signals.push(parent);
   return AbortSignal.any(signals);
 }
@@ -36472,6 +36563,12 @@ ${inj.url}`, inj);
       path: page.path,
       pageGroup: page.pageGroup,
       analysis,
+      // #219: each valid run's LCP detail (observed phases, simulated headline, element), from
+      // the same reports, attached to this page's LCP lab-regression when one is found
+      lcpRuns: {
+        base: validLhrs(baseRuns, baseCollected.failed).map((lhr) => lcpRunOf(lhr, basePageUrl)),
+        head: validLhrs(headRuns, headCollected.failed).map((lhr) => lcpRunOf(lhr, prPageUrl))
+      },
       baseObs: medianObservations(baseCollected.runs, page.pageGroup),
       prObs: medianObservations(headCollected.runs, page.pageGroup)
     });
@@ -36479,7 +36576,8 @@ ${inj.url}`, inj);
   const anyPageNotCompared = analyses.some((a) => a.analysis === null) || analyses.length === 0;
   if (!anyPageNotCompared) {
     for (const a of analyses) {
-      headFindings.push(...adaptPerfFindings(a.analysis.findings, joinUrl(prUrl, a.path)));
+      const adapted = adaptPerfFindings(a.analysis.findings, joinUrl(prUrl, a.path));
+      headFindings.push(...a.lcpRuns ? withLcpDiagnostics(adapted, a.lcpRuns.base, a.lcpRuns.head) : adapted);
     }
   }
   let previewInjections = [];

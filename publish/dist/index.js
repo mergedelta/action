@@ -14376,14 +14376,14 @@ var require_util4 = __commonJS({
       writable: false,
       configurable: false
     };
-    function readOperation(fr, blob, type, encodingName) {
+    function readOperation(fr, blob2, type, encodingName) {
       if (fr[kState] === "loading") {
         throw new DOMException2("Invalid state", "InvalidStateError");
       }
       fr[kState] = "loading";
       fr[kResult] = null;
       fr[kError] = null;
-      const stream = blob.stream();
+      const stream = blob2.stream();
       const reader = stream.getReader();
       const bytes = [];
       let chunkPromise = reader.read();
@@ -14411,7 +14411,7 @@ var require_util4 = __commonJS({
               queueMicrotask(() => {
                 fr[kState] = "done";
                 try {
-                  const result = packageData(bytes, type, blob.type, encodingName);
+                  const result = packageData(bytes, type, blob2.type, encodingName);
                   if (fr[kAborted]) {
                     return;
                   }
@@ -14576,45 +14576,45 @@ var require_filereader = __commonJS({
        * @see https://w3c.github.io/FileAPI/#dfn-readAsArrayBuffer
        * @param {import('buffer').Blob} blob
        */
-      readAsArrayBuffer(blob) {
+      readAsArrayBuffer(blob2) {
         webidl.brandCheck(this, _FileReader);
         webidl.argumentLengthCheck(arguments, 1, { header: "FileReader.readAsArrayBuffer" });
-        blob = webidl.converters.Blob(blob, { strict: false });
-        readOperation(this, blob, "ArrayBuffer");
+        blob2 = webidl.converters.Blob(blob2, { strict: false });
+        readOperation(this, blob2, "ArrayBuffer");
       }
       /**
        * @see https://w3c.github.io/FileAPI/#readAsBinaryString
        * @param {import('buffer').Blob} blob
        */
-      readAsBinaryString(blob) {
+      readAsBinaryString(blob2) {
         webidl.brandCheck(this, _FileReader);
         webidl.argumentLengthCheck(arguments, 1, { header: "FileReader.readAsBinaryString" });
-        blob = webidl.converters.Blob(blob, { strict: false });
-        readOperation(this, blob, "BinaryString");
+        blob2 = webidl.converters.Blob(blob2, { strict: false });
+        readOperation(this, blob2, "BinaryString");
       }
       /**
        * @see https://w3c.github.io/FileAPI/#readAsDataText
        * @param {import('buffer').Blob} blob
        * @param {string?} encoding
        */
-      readAsText(blob, encoding = void 0) {
+      readAsText(blob2, encoding = void 0) {
         webidl.brandCheck(this, _FileReader);
         webidl.argumentLengthCheck(arguments, 1, { header: "FileReader.readAsText" });
-        blob = webidl.converters.Blob(blob, { strict: false });
+        blob2 = webidl.converters.Blob(blob2, { strict: false });
         if (encoding !== void 0) {
           encoding = webidl.converters.DOMString(encoding);
         }
-        readOperation(this, blob, "Text", encoding);
+        readOperation(this, blob2, "Text", encoding);
       }
       /**
        * @see https://w3c.github.io/FileAPI/#dfn-readAsDataURL
        * @param {import('buffer').Blob} blob
        */
-      readAsDataURL(blob) {
+      readAsDataURL(blob2) {
         webidl.brandCheck(this, _FileReader);
         webidl.argumentLengthCheck(arguments, 1, { header: "FileReader.readAsDataURL" });
-        blob = webidl.converters.Blob(blob, { strict: false });
-        readOperation(this, blob, "DataURL");
+        blob2 = webidl.converters.Blob(blob2, { strict: false });
+        readOperation(this, blob2, "DataURL");
       }
       /**
        * @see https://w3c.github.io/FileAPI/#dfn-abort
@@ -19735,10 +19735,10 @@ Support boolean input list: \`true | True | TRUE | false | False | FALSE\``);
       (0, command_1.issueCommand)("error", (0, utils_1.toCommandProperties)(properties), message instanceof Error ? message.toString() : message);
     }
     exports2.error = error2;
-    function warning(message, properties = {}) {
+    function warning2(message, properties = {}) {
       (0, command_1.issueCommand)("warning", (0, utils_1.toCommandProperties)(properties), message instanceof Error ? message.toString() : message);
     }
-    exports2.warning = warning;
+    exports2.warning = warning2;
     function notice(message, properties = {}) {
       (0, command_1.issueCommand)("notice", (0, utils_1.toCommandProperties)(properties), message instanceof Error ? message.toString() : message);
     }
@@ -24559,13 +24559,40 @@ function redactEvidence(e) {
   const label = redactText(next.label);
   return { ...next, label, ...value !== next.value ? { value } : {}, ...selector !== void 0 ? { selector } : {}, ...url !== void 0 ? { url } : {} };
 }
+function sanitizeDiagnosticUrl(raw) {
+  if (typeof raw !== "string" || raw === "") return null;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const out = redactText(`${u.protocol}//${u.host}${u.pathname}`);
+  return out.length <= 2048 ? out : null;
+}
+function redactDiagnostics(d) {
+  if (d.lcp === void 0) return d;
+  const run = (r) => {
+    const resourceUrl = sanitizeDiagnosticUrl(r.resourceUrl);
+    return {
+      ...r,
+      element: r.element === null ? null : redactText(r.element),
+      resourceUrl,
+      resourceStatus: resourceUrl === null ? null : r.resourceStatus,
+      resourceBytes: resourceUrl === null ? null : r.resourceBytes
+    };
+  };
+  return { ...d, lcp: { ...d.lcp, base: d.lcp.base.map(run), head: d.lcp.head.map(run) } };
+}
 function redactFinding(f) {
   return {
     ...f,
     title: redactText(f.title),
     explanation: redactText(f.explanation),
     ...f.fix !== void 0 ? { fix: redactText(f.fix) } : {},
-    evidence: f.evidence.map(redactEvidence)
+    evidence: f.evidence.map(redactEvidence),
+    ...f.diagnostics !== void 0 ? { diagnostics: redactDiagnostics(f.diagnostics) } : {}
   };
 }
 function redactFindings(fs) {
@@ -24596,6 +24623,9 @@ function validBundleReport(value) {
 // ../core/src/finding.ts
 var ENGINES = ["performance", "a11y", "seo", "security", "bundle", "links", "i18n"];
 var SEVERITY_ORDER = ["critical", "warning", "info"];
+var LCP_PHASES = ["timeToFirstByte", "resourceLoadDelay", "resourceLoadDuration", "elementRenderDelay"];
+var MAX_LCP_FILE_LINKS = 6;
+var MAX_DIAGNOSTIC_RUNS = 10;
 var LIMITS = {
   idLength: 300,
   ruleIdLength: 80,
@@ -24632,7 +24662,8 @@ var FINDING_KEYS = /* @__PURE__ */ new Set([
   "effort",
   "impactMs",
   "impactPct",
-  "scanUnit"
+  "scanUnit",
+  "diagnostics"
 ]);
 var EVIDENCE_KEYS = /* @__PURE__ */ new Set(["kind", "label", "value", "unit", "side", "selector", "url", "path", "line"]);
 var METRICS = /* @__PURE__ */ new Set(["LCP", "INP", "CLS", "FCP", "TTFB", "TBT", "SI"]);
@@ -24684,6 +24715,7 @@ function validateFinding(input, at = "finding") {
   if (!Array.isArray(f.lessons) || f.lessons.length > LIMITS.lessons || !f.lessons.every((l) => str(l, LIMITS.lessonLength) && RULE_ID.test(l))) {
     e("lessons", `array of \u2264 ${LIMITS.lessons} slugs`);
   }
+  if (f.diagnostics !== void 0) for (const m of diagnosticsProblems(f.diagnostics)) e("diagnostics", m);
   if (!Array.isArray(f.evidence) || f.evidence.length < 1 || f.evidence.length > LIMITS.evidenceItems) {
     e("evidence", `1\u2013${LIMITS.evidenceItems} items`);
   } else {
@@ -24706,6 +24738,63 @@ function validateFinding(input, at = "finding") {
     });
   }
   return errs;
+}
+var LCP_RUN_KEYS = /* @__PURE__ */ new Set(["observedLcpMs", "phases", "reportedLcpMs", "throttlingMethod", "element", "resourceUrl", "resourceStatus", "resourceBytes"]);
+var msOrNull = (v) => v === null || typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 36e5;
+function diagnosticsProblems(d) {
+  const out = [];
+  if (!isObj(d)) return ["must be an object"];
+  for (const k of Object.keys(d)) if (k !== "lcp") out.push(`unknown field ${k}`);
+  if (d.lcp === void 0) return out;
+  if (!isObj(d.lcp)) return [...out, "lcp must be an object"];
+  for (const k of Object.keys(d.lcp)) if (!["base", "head", "changedFiles", "changedFilesStatus"].includes(k)) out.push(`lcp: unknown field ${k}`);
+  if (d.lcp.changedFilesStatus !== void 0 && !["matched", "none-matched", "unavailable"].includes(d.lcp.changedFilesStatus)) out.push("lcp.changedFilesStatus");
+  if (d.lcp.changedFiles !== void 0) {
+    const links = d.lcp.changedFiles;
+    if (!Array.isArray(links) || links.length > MAX_LCP_FILE_LINKS) out.push(`lcp.changedFiles: 0\u2013${MAX_LCP_FILE_LINKS} links`);
+    else links.forEach((l, i) => {
+      const p = `lcp.changedFiles[${i}]`;
+      if (!isObj(l)) {
+        out.push(`${p} must be an object`);
+        return;
+      }
+      for (const k of Object.keys(l)) if (!["relation", "basis", "path", "line", "url"].includes(k)) out.push(`${p}: unknown field ${k}`);
+      if (l.relation !== "lcp-resource" && l.relation !== "lcp-element") out.push(`${p}.relation`);
+      const okBasis = l.relation === "lcp-element" ? l.basis === "selector-in-added-line" : l.basis === "request" || l.basis === "html-candidate";
+      if (!okBasis) out.push(`${p}.basis does not fit the relation`);
+      if (!repoPath(l.path)) out.push(`${p}.path: repo-relative path`);
+      if (l.line !== void 0 && !(Number.isInteger(l.line) && l.line >= 1)) out.push(`${p}.line`);
+      if (l.relation === "lcp-element" && l.line === void 0) out.push(`${p}.line: required for lcp-element`);
+      if (!(typeof l.url === "string" && /^https:\/\/github\.com\/[^\s]+$/.test(l.url) && l.url.length <= 2048)) out.push(`${p}.url: a github.com link`);
+    });
+  }
+  for (const side of ["base", "head"]) {
+    const runs = d.lcp[side];
+    if (!Array.isArray(runs) || runs.length > MAX_DIAGNOSTIC_RUNS) {
+      out.push(`lcp.${side}: 0\u2013${MAX_DIAGNOSTIC_RUNS} runs`);
+      continue;
+    }
+    runs.forEach((r, i) => {
+      const p = `lcp.${side}[${i}]`;
+      if (!isObj(r)) {
+        out.push(`${p} must be an object`);
+        return;
+      }
+      for (const k of Object.keys(r)) if (!LCP_RUN_KEYS.has(k)) out.push(`${p}: unknown field ${k}`);
+      if (!msOrNull(r.observedLcpMs)) out.push(`${p}.observedLcpMs: ms or null`);
+      if (!msOrNull(r.reportedLcpMs)) out.push(`${p}.reportedLcpMs: ms or null`);
+      if (!isObj(r.phases) || Object.keys(r.phases).some((k) => !LCP_PHASES.includes(k)) || LCP_PHASES.some((ph) => !msOrNull(r.phases[ph]))) out.push(`${p}.phases: the four phases, ms or null`);
+      if (!(r.throttlingMethod === null || typeof r.throttlingMethod === "string" && /^[a-z]{1,20}$/.test(r.throttlingMethod))) out.push(`${p}.throttlingMethod`);
+      if (!(r.element === null || str(r.element, LIMITS.selectorLength))) out.push(`${p}.element: selector or null`);
+      if (!(r.resourceUrl === null || httpUrl(r.resourceUrl))) out.push(`${p}.resourceUrl: http(s) URL or null`);
+      if (!(r.resourceBytes === null || Number.isSafeInteger(r.resourceBytes) && r.resourceBytes >= 0)) out.push(`${p}.resourceBytes`);
+      if (!(r.resourceStatus === null || r.resourceStatus === "request" || r.resourceStatus === "html-candidate")) out.push(`${p}.resourceStatus: request | html-candidate | null`);
+      if (r.resourceUrl === null !== (r.resourceStatus === null)) out.push(`${p}.resourceStatus: set exactly when resourceUrl is`);
+      if (r.resourceBytes !== null && r.resourceStatus !== "request") out.push(`${p}.resourceBytes: only for a recorded request`);
+      if (typeof r.resourceUrl === "string" && /[?#]|\/\/[^/]*@/.test(r.resourceUrl)) out.push(`${p}.resourceUrl: must be sanitised (no query, fragment or credentials)`);
+    });
+  }
+  return out;
 }
 
 // ../core/src/engine.ts
@@ -25577,20 +25666,20 @@ function evidenceLine(e, ctx) {
     if (ctx.unverified || e.kind !== "file" || !e.path || !ctx.repository || !/^[\w.-]+\/[\w.-]+$/.test(ctx.repository) || !/^[0-9a-f]{40}$/i.test(ctx.headSha)) return "";
     const segments = e.path.split("/");
     if (segments.some((segment) => !segment || segment === "." || segment === ".." || /[\uD800-\uDFFF]/u.test(segment))) return "";
-    const blob = `https://github.com/${ctx.repository}/blob/${ctx.headSha}/${segments.map(encodeURIComponent).join("/")}`;
-    if (e.label === CHANGED_FILE_LABEL && e.url === blob) {
-      return `- **Changed in this PR:** ${link(e.path, blob)} (matched by file path)`;
+    const blob2 = `https://github.com/${ctx.repository}/blob/${ctx.headSha}/${segments.map(encodeURIComponent).join("/")}`;
+    if (e.label === CHANGED_FILE_LABEL && e.url === blob2) {
+      return `- **Changed in this PR:** ${link(e.path, blob2)} (matched by file path)`;
     }
     if (e.label === MAPPED_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
-      const target = blob + "#L" + e.line;
+      const target = blob2 + "#L" + e.line;
       if (e.url === target) return "- **Mapped change in script:** " + link(e.path + ":" + e.line, target) + " (added line in the source map, execution time unknown)";
     }
     if (e.label === SELECTOR_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
-      const target = `${blob}#L${e.line}`;
+      const target = `${blob2}#L${e.line}`;
       if (e.url === target) return `- **Possible contributor:** ${link(`${e.path}:${e.line}`, target)} (matched selector in PR diff)`;
     }
     if (e.label === INSERTED_FILE_LABEL && e.line && Number.isSafeInteger(e.line) && e.line > 0) {
-      const target = `${blob}#L${e.line}`;
+      const target = `${blob2}#L${e.line}`;
       if (e.url === target) return `- **Possible contributor:** ${link(`${e.path}:${e.line}`, target)} (inserted above the shifted element, matched in PR diff)`;
     }
     return "";
@@ -26290,6 +26379,73 @@ function decideTrust(ev, gh, claim) {
   return { accept: true, kind: "pr", prNumber: pr.number, unverified: false, mayWriteSnapshot: false };
 }
 
+// src/lcpLinks.ts
+function modal(xs) {
+  const counts2 = /* @__PURE__ */ new Map();
+  for (const x of xs) if (x !== null) counts2.set(x, (counts2.get(x) ?? 0) + 1);
+  let best = null, n = 0;
+  for (const [x, c] of counts2) if (c > n) {
+    best = x;
+    n = c;
+  }
+  return best;
+}
+var blob = (repo, sha, path) => `https://github.com/${repo}/blob/${sha}/${path.split("/").map(encodeURIComponent).join("/")}`;
+function lcpFileLinks(head, pageUrl, changedFiles, repoFullName, headSha, changedFileLink2) {
+  if (changedFiles === null || changedFiles.length >= 3e3) return { changedFiles: [], changedFilesStatus: "unavailable" };
+  const links = [];
+  const url = modal(head.map((r) => r.resourceUrl));
+  if (url !== null) {
+    let sameOrigin = false, path = "";
+    try {
+      const u = new URL(url), page = new URL(pageUrl);
+      sameOrigin = u.origin === page.origin;
+      path = u.pathname;
+    } catch {
+    }
+    if (sameOrigin && path !== "/") {
+      const hit = changedFileLink2(path, changedFiles, repoFullName, headSha);
+      if (hit !== null) {
+        const naming = head.filter((r) => r.resourceUrl === url);
+        links.push({ relation: "lcp-resource", basis: naming.every((r) => r.resourceStatus === "request") ? "request" : "html-candidate", path: hit.path, url: blob(repoFullName, headSha, hit.path) });
+      }
+    }
+  }
+  const selector = modal(head.map((r) => r.element));
+  if (selector !== null) {
+    const matches = [...selectorDiffMatches(selector, changedFiles)].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line);
+    for (const m of matches.slice(0, 3)) {
+      links.push({ relation: "lcp-element", basis: "selector-in-added-line", path: m.path, line: m.line, url: `${blob(repoFullName, headSha, m.path)}#L${m.line}` });
+    }
+  }
+  const byPath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const sorted = [...links].sort((a, b) => a.relation === b.relation ? byPath(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) : a.relation === "lcp-resource" ? -1 : 1);
+  return { changedFiles: sorted.slice(0, MAX_LCP_FILE_LINKS), changedFilesStatus: sorted.length > 0 ? "matched" : "none-matched" };
+}
+function stripLcpLinks(results) {
+  for (const r of results) {
+    for (const c of r.findings) {
+      const lcp = c.finding.diagnostics?.lcp;
+      if (lcp === void 0 || lcp.changedFiles === void 0 && lcp.changedFilesStatus === void 0) continue;
+      const { changedFiles: _c, changedFilesStatus: _s, ...measured } = lcp;
+      c.finding.diagnostics = { ...c.finding.diagnostics, lcp: measured };
+    }
+  }
+}
+function linkLcpDiagnosticsToChangedFiles(results, changedFiles, repoFullName, headSha, changedFileLink2) {
+  for (const r of results) {
+    if (r.engine !== "performance") continue;
+    for (const c of r.findings) {
+      const f = c.finding;
+      const lcp = f.diagnostics?.lcp;
+      if (f.ruleId !== "lab-regression" || f.metric !== "LCP" || lcp === void 0) continue;
+      const { changedFiles: _c, changedFilesStatus: _s, ...measured } = lcp;
+      const linkable = c.classification === "new" || c.classification === "worsened";
+      f.diagnostics = { ...f.diagnostics, lcp: linkable ? { ...measured, ...lcpFileLinks(measured.head, f.pageUrl ?? "", changedFiles, repoFullName, headSha, changedFileLink2) } : measured };
+    }
+  }
+}
+
 // ../core/src/measure.ts
 var LAB_METRICS = ["LCP", "FCP", "TBT", "CLS", "SI", "TTFB"];
 var ABS_MIN = { LCP: 100, FCP: 100, TBT: 50, CLS: 0.02, SI: 150, TTFB: 50 };
@@ -26801,8 +26957,10 @@ async function runPublish(ev, deps) {
   if (blockingPolicy.note !== null && !unverified) {
     outcome.summary = `${outcome.summary} ${blockingPolicy.note}`;
   }
+  stripLcpLinks(results);
   if (kind === "pr" && claimedPr !== null && !unverified) {
     linkCausesToChangedFiles(results, changedFiles, ev.repository.full_name, headSha);
+    linkLcpDiagnosticsToChangedFiles(results, changedFiles, ev.repository.full_name, headSha, changedFileLink);
     if (trustedMergeBaseSha && artifact_.run.mergeBaseSha === trustedMergeBaseSha && artifact_.engines.find((e) => e.engine === "performance")?.base?.sha === trustedMergeBaseSha && changedFiles && changedFiles.length < 3e3 && mapped.size) {
       for (const r of results) {
         if (r.engine !== "performance") continue;
@@ -26813,12 +26971,12 @@ async function runPublish(ev, deps) {
           if (!hint) continue;
           const file = changedFiles.find((x) => x.filename === hint.path && ["added", "modified", "renamed"].includes(x.status));
           if (!file?.patch || !addedLines(file.patch).some((l) => l.line === hint.line)) continue;
-          const blob = "https://github.com/" + ev.repository.full_name + "/blob/" + headSha + "/";
+          const blob2 = "https://github.com/" + ev.repository.full_name + "/blob/" + headSha + "/";
           f.evidence.push({
             kind: "file",
             label: MAPPED_FILE_LABEL,
             ...hint,
-            url: blob + hint.path.split("/").map(encodeURIComponent).join("/") + "#L" + hint.line
+            url: blob2 + hint.path.split("/").map(encodeURIComponent).join("/") + "#L" + hint.line
           });
         }
       }
@@ -27440,6 +27598,82 @@ function pageUrlOf(part) {
   return part.headPages[0]?.url ?? "";
 }
 
+// src/checkEvents.ts
+function runEnforcement() {
+  return mayBlockFor("performance") ? "can-block" : "advisory-only";
+}
+var FAILED = /* @__PURE__ */ new Set(["failure", "timed_out", "startup_failure"]);
+function checkEventOf(action, run) {
+  if (!ACCEPTED_SCAN_WORKFLOWS.includes(run.path)) return { mode: "none", reason: `not the scan workflow (${run.path})` };
+  if (run.event !== "pull_request") return { mode: "none", reason: `not a pull request scan (${run.event})` };
+  const prs = (run.pull_requests ?? []).filter((p) => Number.isInteger(p.number) && p.number > 0 && p.head?.sha === run.head_sha);
+  if (prs.length !== 1) return { mode: "none", reason: prs.length === 0 ? "no pull request on the event" : "more than one pull request on the event" };
+  const prNumber = prs[0].number;
+  if (action === "in_progress") return { mode: "start", prNumber };
+  if (action === "completed") {
+    if (run.conclusion === "cancelled") return { mode: "finish", prNumber, result: "cancelled" };
+    if (run.conclusion !== null && FAILED.has(run.conclusion)) return { mode: "finish", prNumber, result: "failed" };
+    return { mode: "none", reason: `completed: ${run.conclusion ?? "none"}` };
+  }
+  return { mode: "none", reason: `action ${action ?? "none"}` };
+}
+var CHECK_REPORT_ATTEMPTS = 4;
+var CHECK_REPORT_MAX_WAIT_SEC = 15;
+var RETRYABLE = /* @__PURE__ */ new Set([409, 429, 502, 503]);
+var CHECKS_NOT_ENABLED_ERROR = "Pending checks are not enabled.";
+var notEnabled = (res) => res.status === 503 && res.error === CHECKS_NOT_ENABLED_ERROR;
+var STARTED_OUTCOMES = /* @__PURE__ */ new Set(["reserved-and-created", "adopted"]);
+async function reportCheckEvent(ev, run, deps) {
+  if (ev.mode === "none") {
+    deps.info(`MergeDelta check: nothing to report (${ev.reason}).`);
+    return `none: ${ev.reason}`;
+  }
+  try {
+    const oidc = await deps.getOidcToken().catch(() => null);
+    const exchange = await deps.exchangeToken({
+      ...oidc !== null ? { oidcToken: oidc } : { ingestKey: deps.getIngestKey() ?? "" },
+      kind: "pr",
+      headSha: run.head_sha,
+      scanRunId: run.id,
+      scanRunAttempt: run.run_attempt,
+      prNumber: ev.prNumber
+    });
+    if (exchange === null) {
+      deps.warn("MergeDelta check: could not get a MergeDelta credential; the result will still publish when the scan finishes.");
+      return "no-credential";
+    }
+    const common = { prNumber: ev.prNumber, headSha: run.head_sha, runId: run.id, runAttempt: run.run_attempt, ...run.html_url ? { runUrl: run.html_url } : {} };
+    const body = ev.mode === "start" ? { ...common, run: { path: run.path, event: run.event, status: run.status ?? "", pullRequests: [ev.prNumber] }, enforcement: runEnforcement() } : { ...common, result: ev.result };
+    const path = ev.mode === "start" ? "/check/start" : "/check/finish";
+    const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    let res = await deps.post(path, exchange.token, body);
+    for (let attempt = 2; attempt <= CHECK_REPORT_ATTEMPTS && RETRYABLE.has(res.status) && !notEnabled(res); attempt++) {
+      const waitSec = Math.min(Math.max(res.retryAfterSec ?? 2 ** (attempt - 1), 1), CHECK_REPORT_MAX_WAIT_SEC);
+      deps.info(`MergeDelta check ${ev.mode}: HTTP ${res.status}, retrying in ${waitSec}s (attempt ${attempt} of ${CHECK_REPORT_ATTEMPTS}).`);
+      await sleep(waitSec * 1e3);
+      res = await deps.post(path, exchange.token, body);
+    }
+    if (notEnabled(res)) {
+      deps.info(`MergeDelta check ${ev.mode}: pending checks are not enabled for this MergeDelta deployment; nothing to record. The result will still publish when the scan finishes.`);
+      return "not-enabled";
+    }
+    if (res.status >= 200 && res.status < 300) {
+      deps.info(`MergeDelta check ${ev.mode}: ${res.outcome ?? "ok"}.`);
+      return res.outcome ?? "ok";
+    }
+    deps.warn(`MergeDelta check ${ev.mode} was not recorded (HTTP ${res.status}); the result will still publish when the scan finishes.`);
+    return `http-${res.status}`;
+  } catch (e) {
+    deps.warn(`MergeDelta check ${ev.mode} failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`);
+    return "error";
+  }
+}
+function startOutcomeOf(report) {
+  if (report !== null && STARTED_OUTCOMES.has(report)) return "check-started";
+  const why = (report ?? "not-reported").replace(/^none: .*/, "not-applicable").replace(/[^a-z0-9:-]+/gi, "-").slice(0, 60);
+  return `check-start-${why}`;
+}
+
 // src/main.ts
 var API_BASE = core.getInput("mergedelta-api") || "https://ietochxecbljqodazkik.supabase.co/functions/v1";
 var INGEST_KEY = core.getInput("ingest-key");
@@ -27697,6 +27931,45 @@ ${runUrl}`.slice(0, 65536) }
       await core.summary.addRaw(text).write();
     }
   };
+  const action = ctx.payload.action;
+  let checkReport = null;
+  if (POSTER === "app") {
+    const run = ctx.payload.workflow_run;
+    const checkEvent = checkEventOf(action, run);
+    if (checkEvent.mode !== "none" || action === "in_progress") {
+      checkReport = await reportCheckEvent(checkEvent, run, {
+        getOidcToken: deps.backend.getOidcToken,
+        exchangeToken: deps.backend.exchangeToken,
+        getIngestKey: () => INGEST_KEY === "" ? null : INGEST_KEY,
+        post: async (path, token, body) => {
+          try {
+            const res = await fetch(`${API_BASE}/publish-api${path}`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(3e4)
+            });
+            const parsed = await res.json().catch(() => null);
+            const retryAfter = Number(res.headers.get("retry-after"));
+            return {
+              status: res.status,
+              ...typeof parsed?.outcome === "string" ? { outcome: parsed.outcome } : {},
+              ...typeof parsed?.error === "string" ? { error: parsed.error.slice(0, 200) } : {},
+              ...Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterSec: retryAfter } : {}
+            };
+          } catch {
+            return { status: 0 };
+          }
+        },
+        info: (m) => core.info(m),
+        warn: (m) => core.warning(m)
+      });
+    }
+  }
+  if (action === "in_progress") {
+    core.setOutput("outcome", startOutcomeOf(checkReport));
+    return;
+  }
   const result = await runPublish(ev, deps);
   core.info(`MergeDelta publish: ${result.outcome} (comment ${result.commentAction}, check ${result.checkConclusion}).`);
   core.setOutput("outcome", result.outcome);
