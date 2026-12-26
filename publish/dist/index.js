@@ -25396,7 +25396,9 @@ function checkEngine(part, at, errs) {
           const b = m.lcpBreakdown, ba = `${ma}.lcpBreakdown`;
           if (!isObj2(b)) errs.push({ path: ba, message: "must be an object" });
           else {
-            unknownKeys(b, ["selector", "ttfb", "loadDelay", "loadDuration", "renderDelay"], ba, errs);
+            if (b.imageLoading !== void 0 && (typeof b.imageLoading !== "string" || !["default", "lazy", "eager"].includes(b.imageLoading))) errs.push({ path: ba, message: "invalid loading" });
+            if (b.imagePriority !== void 0 && (typeof b.imagePriority !== "string" || !["default", "high", "low", "auto"].includes(b.imagePriority))) errs.push({ path: ba, message: "invalid priority" });
+            unknownKeys(b, ["selector", "imageLoading", "imagePriority", "ttfb", "loadDelay", "loadDuration", "renderDelay"], ba, errs);
             if (typeof b.selector !== "string" || b.selector.length === 0 || b.selector.length > 300) errs.push({ path: `${ba}.selector`, message: "1\u2013300 chars" });
             for (const k of ["ttfb", "loadDelay", "loadDuration", "renderDelay"]) {
               if (!isNum(b[k]) || b[k] < 0 || b[k] > 12e4) errs.push({ path: `${ba}.${k}`, message: "finite number in [0, 120000] ms" });
@@ -25801,13 +25803,18 @@ var SINCE_PUSH_MAX_LINES = 10;
 var CLS_METRICS = /* @__PURE__ */ new Set(["CLS"]);
 function sincePushSubject(e) {
   const page = e.pagePath !== null ? ` on ${code(e.pagePath, 120)}` : "";
-  const label = e.metric !== null ? `${e.metric} regression${page}` : `${esc(e.title, 120)}${page}`;
+  if (e.engine === "performance" && e.metric !== null) {
+    if (e.ruleId === "budget-near") return `${e.metric} budget warning${page}`;
+    if (e.ruleId === "budget-exceeded") return `${e.metric} budget overrun${page}`;
+  }
+  const label = e.metric !== null && e.kind !== "cause" ? `${e.metric} regression${page}` : `${esc(e.title, 120)}${page}`;
   if (e.status !== "verified-fixed" || e.previousDelta === null) return label;
   const unit = e.metric !== null && CLS_METRICS.has(e.metric) ? "" : " ms";
   const v = e.metric !== null && CLS_METRICS.has(e.metric) ? Number(e.previousDelta.toFixed(3)) : formatMs(e.previousDelta);
   return `${label} (was +${v}${unit})`;
 }
 function sincePushStillPresentSuffix(e) {
+  if (e.engine === "performance" && (e.ruleId === "budget-near" || e.ruleId === "budget-exceeded")) return "";
   if (e.currentDelta === null) {
     return e.previousDelta === null ? "" : ` (was ${deltaText(e, e.previousDelta)})`;
   }
@@ -25821,7 +25828,8 @@ function deltaText(e, v) {
 var SINCE_PUSH_ORDER = {
   "still-present": 0,
   "unable-to-verify": 1,
-  "verified-fixed": 2
+  "defect-corrected": 2,
+  "verified-fixed": 3
 };
 function sinceLastPushSection(delta2, reportUrl) {
   if (delta2.entries.length === 0) return "";
@@ -25831,6 +25839,7 @@ function sinceLastPushSection(delta2, reportUrl) {
   const lines = sorted.map((e) => {
     if (e.status === "still-present") return `- \u274C **Still present:** ${sincePushSubject(e)}${sincePushStillPresentSuffix(e)}`;
     if (e.status === "unable-to-verify") return `- \u26AA **Unable to verify:** ${sincePushSubject(e)}${e.reason === null ? "" : `: ${esc(e.reason, 160)}`}`;
+    if (e.status === "defect-corrected") return `- \u{1F527} **Defect corrected:** ${sincePushSubject(e)} (no longer detected; this doesn't verify performance)`;
     return `- \u2705 **Verified fixed:** ${sincePushSubject(e)}`;
   });
   const counts2 = /* @__PURE__ */ new Map();
@@ -25846,7 +25855,9 @@ function sinceLastPushSection(delta2, reportUrl) {
 function sinceLastPushSummaryLine(delta2) {
   if (delta2.entries.length === 0) return null;
   const n = (s) => delta2.entries.filter((e) => e.status === s).length;
-  return `Since the last push: ${n("verified-fixed")} verified fixed, ${n("still-present")} still present, ${n("unable-to-verify")} unable to verify.`;
+  const corrected = n("defect-corrected");
+  const correctedText = corrected > 0 ? ` ${corrected} code defect${corrected === 1 ? "" : "s"} corrected (not a performance verification).` : "";
+  return `Since the last push: ${n("verified-fixed")} verified fixed, ${n("still-present")} still present, ${n("unable-to-verify")} unable to verify.${correctedText}`;
 }
 function baselineCell(r) {
   const b = r.baseline;
@@ -26206,7 +26217,8 @@ function entryOf(f, engine, status, reasonKind, reason, currentDelta = null) {
     severity: f.severity,
     pagePath: f.pagePath,
     metric: f.metric,
-    previousDelta: f.delta,
+    ...isPerformanceCause(engine, f.kind) ? { kind: "cause" } : {},
+    previousDelta: isPerformanceCause(engine, f.kind) ? null : f.delta,
     currentDelta,
     status,
     reasonKind,
@@ -26219,6 +26231,16 @@ function pushDelta(previous, current, ctx) {
   const matchedByRule = /* @__PURE__ */ new Set();
   for (const prevEngine of previous.engines) {
     for (const f of prevEngine.findings) {
+      if (prevEngine.engine === "performance" && f.kind !== "cause" && (f.ruleId === "lcp-image-lazy" || f.ruleId === "lcp-fetchpriority-lost")) {
+        entries.push(entryOf(
+          { ...f, kind: "cause" },
+          prevEngine.engine,
+          "unable-to-verify",
+          "not-comparable",
+          "the previous result lacks cause metadata"
+        ));
+        continue;
+      }
       if (ctx.unverified) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "unverified-run", "this run is unverified"));
         continue;
@@ -26253,7 +26275,7 @@ function pushDelta(previous, current, ctx) {
       const sameFingerprint = r.findings.filter((c) => c.finding.fingerprint === f.fingerprint);
       const again = sameFingerprint.find((c) => c.classification === "new" || c.classification === "worsened");
       if (again !== void 0) {
-        entries.push(entryOf(f, prevEngine.engine, "still-present", null, null, currentDeltaOf(r, f.pagePath, f.metric)));
+        entries.push(entryOf(f, prevEngine.engine, "still-present", null, null, isPerformanceCause(prevEngine.engine, f.kind) ? null : currentDeltaOf(r, f.pagePath, f.metric)));
         continue;
       }
       const blocked = sameFingerprint.find((c) => c.classification === "false-resolved" || c.classification === "not-comparable" || c.classification === "suppressed");
@@ -26265,6 +26287,35 @@ function pushDelta(previous, current, ctx) {
       }
       if (f.pagePath !== null && !pageScannedThisPush(r, f.pagePath)) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", `${f.pagePath} was not scanned on this push`));
+        continue;
+      }
+      if (isPerformanceCause(prevEngine.engine, f.kind)) {
+        if (previous.mergeBaseSha === null || ctx.mergeBaseSha === null) {
+          entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "merge-base-moved", "the comparison base of one of the pushes is unknown, so the base can't be shown to be the same"));
+          continue;
+        }
+        if (previous.mergeBaseSha !== ctx.mergeBaseSha) {
+          entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "merge-base-moved", "main moved, so the comparison base changed"));
+          continue;
+        }
+        const runs = (ctx.measurements ?? []).filter((m) => m.side === "head" && pagePathOf(m.url) === f.pagePath);
+        const proven = previous.unverified === false && prevEngine.status === "compared" && previous.fingerprintVersion != null && previous.fingerprintVersion === ctx.fingerprintVersion && r.baseline.validity === "valid" && r.baseline.mergeBaseSha === ctx.mergeBaseSha && !r.baseline.stale && !r.baseline.deploymentUnverified && f.targetSelector && f.metric === "LCP" && sameFingerprint.length === 0 && r.baseline.mode === "strict-paired" && r.baseline.baseSha === ctx.mergeBaseSha && !inconclusive.has(f.pagePath + "\0LCP") && runs.length >= 3 && new Set(runs.map((m) => m.index)).size === runs.length && runs.every((m) => {
+          const b = m.lcpBreakdown;
+          if (!m.valid || !m.metrics.LCP || !b || b.selector !== f.targetSelector) return false;
+          if (f.ruleId === "lcp-image-lazy") return b.imageLoading === "default" || b.imageLoading === "eager";
+          return f.ruleId === "lcp-fetchpriority-lost" && b.imagePriority === "high";
+        });
+        if (!proven) {
+          entries.push(entryOf(
+            f,
+            prevEngine.engine,
+            "unable-to-verify",
+            "not-comparable",
+            "no consistent recheck of the original condition on the same target"
+          ));
+          continue;
+        }
+        entries.push(entryOf(f, prevEngine.engine, "defect-corrected", null, null));
         continue;
       }
       if (crossPageIncomplete(r, prevEngine.engine, f.ruleId)) {
@@ -26986,6 +27037,7 @@ async function runPublish(ev, deps) {
   const previousPush = context2.previousPush ?? null;
   if (kind === "pr" && previousPush !== null && previousPush.engines.some((e) => e.findings.length > 0)) {
     delta2 = pushDelta(previousPush, results, {
+      measurements: artifact_.engines.find((e) => e.engine === "performance")?.perf?.measurements ?? [],
       mergeBaseSha: trustedMergeBaseSha,
       fingerprintVersion: artifact_.fingerprintVersion,
       unverified,
@@ -27812,6 +27864,7 @@ ${runUrl}`.slice(0, 65536) }
         if (args.pr !== null) q.set("pr", String(args.pr));
         if (args.branch !== null) q.set("branch", args.branch);
         if (args.head !== void 0) q.set("head", args.head);
+        if (args.head !== void 0) q.set("causes", "1");
         const res = await fetch(`${API_BASE}/publish-api/context?${q.toString()}`, {
           headers: { Authorization: `Bearer ${args.token}` },
           signal: AbortSignal.timeout(15e3)
