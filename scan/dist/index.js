@@ -28273,7 +28273,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.10.0";
+var SCANNER_RELEASE = "v1.11.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -36770,6 +36770,23 @@ async function attemptRun(deps, url, formFactor) {
     return void 0;
   }
 }
+function imageHints(raw) {
+  if (typeof raw !== "string" || raw.length > 4096 || !/^<img\s/i.test(raw) || /…|\.\.\./.test(raw)) return {};
+  const attrs = /* @__PURE__ */ new Map();
+  let rest = raw.slice(4);
+  while (!/^\s*\/?>$/.test(rest)) {
+    const m = /^\s+([\w:.-]+)="([^"]*)"/.exec(rest);
+    if (!m || attrs.has(m[1].toLowerCase())) return {};
+    attrs.set(m[1].toLowerCase(), m[2].toLowerCase());
+    rest = rest.slice(m[0].length);
+  }
+  const imageLoading = attrs.get("loading") ?? "default";
+  const imagePriority = attrs.get("fetchpriority") ?? "default";
+  if (attrs.get("loading") === "default" || attrs.get("fetchpriority") === "default") return {};
+  if (imageLoading !== "default" && imageLoading !== "lazy" && imageLoading !== "eager") return {};
+  if (imagePriority !== "default" && imagePriority !== "high" && imagePriority !== "low" && imagePriority !== "auto") return {};
+  return { imageLoading, imagePriority };
+}
 function lcpBreakdownOfRun(report) {
   const r = report;
   if (r === null || typeof r !== "object") return {};
@@ -36794,7 +36811,7 @@ function lcpBreakdownOfRun(report) {
   if (ttfb === void 0 || loadDelay === void 0 || loadDuration === void 0 || renderDelay === void 0) return {};
   if ([ttfb, loadDelay, loadDuration, renderDelay].some((v) => v > 12e4)) return {};
   if (selector.length === 0 || selector.length > 300) return {};
-  return { lcpBreakdown: { selector, ttfb, loadDelay, loadDuration, renderDelay } };
+  return { lcpBreakdown: { ...imageHints(node.snippet), selector, ttfb, loadDelay, loadDuration, renderDelay } };
 }
 var pretty = (value) => `${JSON.stringify(value, null, 2)}
 `;
