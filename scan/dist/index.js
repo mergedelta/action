@@ -6392,18 +6392,18 @@ var require_constants3 = __commonJS({
       TYPE2[TYPE2["REQUEST"] = 1] = "REQUEST";
       TYPE2[TYPE2["RESPONSE"] = 2] = "RESPONSE";
     })(TYPE = exports2.TYPE || (exports2.TYPE = {}));
-    var FLAGS;
-    (function(FLAGS2) {
-      FLAGS2[FLAGS2["CONNECTION_KEEP_ALIVE"] = 1] = "CONNECTION_KEEP_ALIVE";
-      FLAGS2[FLAGS2["CONNECTION_CLOSE"] = 2] = "CONNECTION_CLOSE";
-      FLAGS2[FLAGS2["CONNECTION_UPGRADE"] = 4] = "CONNECTION_UPGRADE";
-      FLAGS2[FLAGS2["CHUNKED"] = 8] = "CHUNKED";
-      FLAGS2[FLAGS2["UPGRADE"] = 16] = "UPGRADE";
-      FLAGS2[FLAGS2["CONTENT_LENGTH"] = 32] = "CONTENT_LENGTH";
-      FLAGS2[FLAGS2["SKIPBODY"] = 64] = "SKIPBODY";
-      FLAGS2[FLAGS2["TRAILING"] = 128] = "TRAILING";
-      FLAGS2[FLAGS2["TRANSFER_ENCODING"] = 512] = "TRANSFER_ENCODING";
-    })(FLAGS = exports2.FLAGS || (exports2.FLAGS = {}));
+    var FLAGS2;
+    (function(FLAGS3) {
+      FLAGS3[FLAGS3["CONNECTION_KEEP_ALIVE"] = 1] = "CONNECTION_KEEP_ALIVE";
+      FLAGS3[FLAGS3["CONNECTION_CLOSE"] = 2] = "CONNECTION_CLOSE";
+      FLAGS3[FLAGS3["CONNECTION_UPGRADE"] = 4] = "CONNECTION_UPGRADE";
+      FLAGS3[FLAGS3["CHUNKED"] = 8] = "CHUNKED";
+      FLAGS3[FLAGS3["UPGRADE"] = 16] = "UPGRADE";
+      FLAGS3[FLAGS3["CONTENT_LENGTH"] = 32] = "CONTENT_LENGTH";
+      FLAGS3[FLAGS3["SKIPBODY"] = 64] = "SKIPBODY";
+      FLAGS3[FLAGS3["TRAILING"] = 128] = "TRAILING";
+      FLAGS3[FLAGS3["TRANSFER_ENCODING"] = 512] = "TRANSFER_ENCODING";
+    })(FLAGS2 = exports2.FLAGS || (exports2.FLAGS = {}));
     var LENIENT_FLAGS;
     (function(LENIENT_FLAGS2) {
       LENIENT_FLAGS2[LENIENT_FLAGS2["HEADERS"] = 1] = "HEADERS";
@@ -25651,7 +25651,7 @@ function readRun(report, expectedUrl) {
   return { valid: true, metrics };
 }
 function values(runs, m) {
-  return runs.filter((r) => r.valid).map((r) => r.metrics[m]).filter((v) => typeof v === "number");
+  return runs.filter((r) => r.valid).map((r) => r.metrics[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
 }
 function decideMetric(metric, base, head, minRuns = MIN_RUNS) {
   const b = values(base, metric), h4 = values(head, metric);
@@ -27918,7 +27918,27 @@ function mapSeverity(engine, ruleId, nativeSeverity, overrides = RULE_OVERRIDES)
   return table[nativeSeverity.trim().toLowerCase()] ?? "warning";
 }
 
+// ../core/src/scanUnits.ts
+var CROSS_PAGE_UNITS = {
+  "seo:cross-page": { engine: "seo", rules: ["duplicate-title", "duplicate-meta-description"] }
+};
+var CROSS_PAGE_RULES = new Set(Object.values(CROSS_PAGE_UNITS).flatMap((u) => u.rules.map((rule) => `${u.engine}\0${rule}`)));
+var ROUTE_MOVED_UNIT = "route-moved:";
+var ROUTE_REDIRECTED_UNIT = "route-redirected:";
+var RULE_PARTIAL_UNIT = "rule-partial:";
+var LOCALE_SOURCE_UNIT = "locale-source:";
+
 // ../core/src/run.ts
+function pagePathOf(url) {
+  if (url === null || url === void 0) return "";
+  try {
+    const u = new URL(url);
+    const route = /^#!?\//.test(u.hash) ? u.hash : "";
+    return `${u.pathname}${u.search}${route}`;
+  } catch {
+    return url;
+  }
+}
 var ARTIFACT_SCHEMA_VERSION = 1;
 var ARTIFACT_LIMITS = {
   bytes: 5 * 1024 * 1024,
@@ -27986,7 +28006,7 @@ function evaluateBudgets(input, a, b) {
     let actual;
     if (kind === "totalGzip" || kind === "increaseGzip") {
       if (Object.keys(item).length !== 2) return "invalid";
-      actual = kind === "totalGzip" ? b.total.gzip : Math.max(0, b.total.gzip - a.total.gzip);
+      actual = b.total.gzip === 0 ? null : kind === "totalGzip" ? b.total.gzip : Math.max(0, b.total.gzip - a.total.gzip);
     } else if ((kind === "assetGzip" || kind === "packageRaw") && safeLabel(name) && Object.keys(item).length === 3) {
       actual = kind === "assetGzip" ? b.chunks.get(name)?.gzip ?? null : b.files === b.mapped ? b.dependencies.get(name) ?? null : null;
     } else return "invalid";
@@ -28273,7 +28293,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.11.0";
+var SCANNER_RELEASE = "v1.12.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -28568,845 +28588,108 @@ var NotBuiltError = class extends Error {
   }
 };
 
-// src/engines/orchestrate.ts
-var HTML_CAP = 2 * 1024 * 1024;
-var NAV_TIMEOUT_MS = 3e4;
-var DEFAULT_VIEWPORT = { width: 1280, height: 720 };
-function safeLog(deps) {
-  return (msg) => deps.log(redactText(cleanReason(msg, 400)));
-}
-async function responseMeta(nav, page) {
-  const r = nav ?? null;
-  const call = async (v) => typeof v === "function" ? await v.call(r) : v;
-  const status = r === null ? null : await call(r.status) ?? null;
-  const raw = r === null ? {} : await call(r.allHeaders) ?? await call(r.headers) ?? {};
-  const headers = {};
-  for (const [k, v] of Object.entries(raw)) headers[k.toLowerCase()] = String(v);
-  let finalUrl = null;
-  try {
-    finalUrl = typeof page.url === "function" ? page.url() : null;
-  } catch {
-    finalUrl = null;
-  }
-  return { status: typeof status === "number" ? status : null, headers, finalUrl: finalUrl && /^https?:/.test(finalUrl) ? finalUrl : null };
-}
-function isPageStatus(status) {
-  return status !== null && status >= 200 && status < 300;
-}
-async function loadRoutes(browser, routes, deps) {
-  const context2 = await browser.newContext({
-    userAgent: "MergeDelta/1.0",
-    // 1-6a hardening, minus the egress proxy (the sites are the PR's own builds or its own
-    // production/preview; the scan job is unprivileged either way):
-    serviceWorkers: "block",
-    bypassCSP: true,
-    // axe injection would be blocked by a CSP otherwise
-    viewport: { ...DEFAULT_VIEWPORT }
-  });
-  if (typeof context2.route === "function") {
-    const injected = PREVIEW_INJECTIONS.map((i) => i.path);
-    await context2.route((u) => injected.some((path) => u.pathname.startsWith(path)), (r) => r.abort());
-  }
-  const loaded = [];
-  const failed = [];
-  const cleanup = async () => {
-    for (const p of loaded) await settleWithin(p.page.close());
-    await settleWithin(context2.close());
-  };
-  try {
-    for (const route of routes) {
-      const page = await context2.newPage();
-      try {
-        const nav = await page.goto(route.nav, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
-        const meta = await responseMeta(nav, page);
-        if (!isPageStatus(meta.status)) {
-          deps.log(redactText(cleanReason(`route ${route.nav} returned ${meta.status === null ? "no HTTP status" : `HTTP ${meta.status}`}; not scanned`)));
-          failed.push({ url: route.id, success: false, failureReason: "http-error", ...meta.status === null ? {} : { httpStatus: meta.status } });
-          await settleWithin(page.close());
-          continue;
-        }
-        const html = await page.content();
-        loaded.push({
-          url: route.id,
-          finalUrl: meta.finalUrl ?? route.nav,
-          status: meta.status,
-          headers: meta.headers,
-          html: html.length > HTML_CAP ? html.slice(0, HTML_CAP) : html,
-          page
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        deps.log(redactText(cleanReason(`route ${route.nav} failed to load: ${msg}`)));
-        failed.push({ url: route.id, success: false, failureReason: "navigation" });
-        await settleWithin(page.close());
-      }
+// src/engines/screen.ts
+var screenProbe = String.raw`(() => {
+  const has = s => !!document.querySelector(s);
+  const main = document.querySelector('main,[role="main"]');
+  const heading = document.querySelector('h1,[role="heading"][aria-level="1"]');
+  const title = (document.title || '').trim(), text = (main || document.body)?.innerText?.trim() || '';
+  const h1 = heading?.textContent?.trim() || '', label = [title,h1,text.slice(0,150)];
+  const failure = /\b(?:errors?|failed|failure|unavailable|sorry|oops|went wrong|try again|try later|expired|denied|(?:sign(?:ed)?|log(?:ged)?)[ -]?(?:in|out)|loading|(?:could|can|did|does|do|was|were|is|are) ?not|(?:could|ca|wo|did|does|do|was|were|is|are)n['’]?t|password|passcode)\b/i.test(text);
+  const challenge = label.some(t => /^(?:sign[ -]?in|log[ -]?in|authenticate|session expired|verify (?:your|you)|continue with (?:github|google|sso)|check your email|enter (?:your )?(?:code|email)|consent required|before you continue|accept cookies|access denied|unauthorized|forbidden|not found|page not found|something went wrong|service unavailable|error(?:\s|$)|[45]\d\d\b|just a moment|loading\b)/i.test(t));
+  // W1-9: a sentence that says the page is not here now. A "Sign in" link alone is none.
+  const trouble = /(?:nicht\s+(?:erreichbar|verfügbar)|(?:momentanément|actuellement|temporairement)\s+indisponibles?)/iu.test(text) || /\b(?:session (?:has |is )?(?:expired|over|ended)|(?:access|permission) denied|not (?:allowed|authori[sz]ed|permitted)|(?:please|must|need to|have to) (?:sign|log)[ -]?in|(?:sign|log)[ -]?in again|(?:signed|logged) out|went wrong|try again|(?:could ?not|can ?not|couldn['’]?t|can['’]?t|unable to|failed to) (?:be )?(?:load|show|display|find|found|reach|connect)|(?:temporarily|currently|service) unavailable)/i.test(text);
+  const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) | 0; return h; };
+  const shell = 'header,nav,footer,aside,script,style,noscript,template', bodyTerms = new Set(), words = new Set(), parts = new Set();
+  const root = main || document.body, all = root && root.querySelectorAll ? [...root.querySelectorAll('*')].slice(0, 4000) : [];
+  const own = all.filter(e => !e.closest(shell));
+  for (const e of own.length ? [root,...own] : []) {
+    for (const n of e.childNodes) if (n.nodeType === 3) for (const w of n.data.toLowerCase().match(/\p{L}{2,}/gu) || []) {
+      if (words.size < 1500) words.add(hash(w));
+      if (w.length >= 4 && bodyTerms.size < 1500 && !e.closest('h1,h2,h3,h4,h5,h6,a,button,[role="heading"],[role="navigation"]')) bodyTerms.add(hash(w));
     }
-  } catch (e) {
-    deps.log(redactText(cleanReason(`context failed: ${e instanceof Error ? e.message : String(e)}`)));
+    if (e === root || parts.size > 1500) continue;
+    parts.add(hash(e.parentElement.localName + '>' + e.localName));
+    const pic = e.localName === 'img' ? e.getAttribute('src') : null; if (pic && !pic.startsWith('data:')) parts.add(hash('pic=' + pic.split(/[?#]/)[0]));
+    for (const a of ['id','name','for','data-testid']) { const v = e.getAttribute(a); if (v && !/\d/.test(v)) parts.add(hash(a + '=' + v)); }
+    const to = e.getAttribute('href') || e.getAttribute('action'); if (to) parts.add(hash('to=' + to.split(/[?#]/)[0]));
   }
-  return { loaded, failed, cleanup };
+  if (!own.length) for (const w of text.toLowerCase().match(/\p{L}{2,}/gu) || []) if (words.size < 1500) words.add(hash(w));
+  return {main:!!main,heading:!!heading, password:has('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"]'),
+    challenge,trouble,modal:has('dialog[open],[aria-modal="true"]'),empty:!text && !has('img,canvas,svg,video'), bodyTerms:[...bodyTerms], words:[...words], parts:[...parts], name:title && h1 && !failure ? hash(title + '\n' + h1) : 0};
+})()`;
+var FLAGS = ["main", "heading", "password", "challenge", "modal", "empty"];
+var MIN_PARTS = 6;
+var SAME = 0.5;
+var REWRITTEN = 0.8;
+async function readScreen(page) {
+  let result = null;
+  try {
+    await settleWithin(page.evaluate(screenProbe).then((s) => {
+      if (s && FLAGS.every((k) => typeof s[k] === "boolean")) result = s;
+    }), 1500);
+  } catch {
+    return null;
+  }
+  return result;
 }
-function preCheck(def, config) {
-  if (config.enabled[def.id] === false) return { skipReason: "disabled" };
-  if (def.notBuilt === true) return { skipReason: "not-built" };
+var share = (b = [], h4 = []) => {
+  const in_ = new Set(h4);
+  return b.filter((x) => in_.has(x)).length / b.length;
+};
+var partsKept = (head, base) => (base.parts?.length ?? 0) >= MIN_PARTS ? share(base.parts, head.parts) : null;
+function contentKept(head, base) {
+  const words = base.words?.length ? share(base.words, head.words) : null, parts = partsKept(head, base);
+  if (words === null && parts === null) return (head.words?.length ?? 0) >= 5 ? 0 : null;
+  return Math.max(words ?? 0, parts ?? 0);
+}
+function screenDoubt(a, b) {
+  if (b === void 0) return a === null ? "unsure" : a.empty ? "other" : a.password || a.challenge || a.modal ? "edited" : null;
+  if (a === null && b === null) return "edited";
+  if (a === null || b === null) return "unsure";
+  if (a.empty || b.empty) return "other";
+  const kept = contentKept(a, b);
+  if (kept === null || kept < SAME) return "unsure";
+  if (a.password || b.password || a.challenge || b.challenge || a.modal || b.modal || flagsDiffer(a, b)) return "edited";
+  if (a.trouble && !b.trouble) return "edited";
+  if (b.bodyTerms?.length && a.bodyTerms && !share(b.bodyTerms, a.bodyTerms)) return "edited";
+  const current = new Set(a.words);
+  const rewritten = !!a.name && a.name === b.name && (partsKept(a, b) ?? 0) >= REWRITTEN && (a.words?.length ?? 0) >= REWRITTEN * (b.words?.length ?? 0);
+  if (!rewritten && (!b.words?.length || b.words.filter((w) => current.has(w)).length < SAME * b.words.length)) return "edited";
   return null;
 }
-async function runEnginesOnSide(entries, side, pages, failedPages, deps, budgetUntil, config, environment) {
-  const results = /* @__PURE__ */ new Map();
-  const log = safeLog(deps);
-  const ordered = [...entries].sort((a, b) => Number(a.definition.mutatesPage) - Number(b.definition.mutatesPage));
-  for (const entry of ordered) {
-    const def = entry.definition;
-    const pre = preCheck(def, config);
-    if (pre !== null) {
-      results.set(def.id, pre);
-      continue;
-    }
-    if (def.input === "build-output" && side.buildOutputDir === null) {
-      results.set(def.id, { skipReason: "needs-local-build" });
-      continue;
-    }
-    if (def.input === "repository" && side.repoDir === null) {
-      results.set(def.id, { failure: { reason: "input-unavailable" } });
-      continue;
-    }
-    if (deps.now() > budgetUntil) {
-      log(`engines: budget exhausted before ${def.id}`);
-      results.set(def.id, { failure: { reason: "budget-exhausted" } });
-      continue;
-    }
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), Math.min(def.timeoutMs, 6e5));
-    const deadline2 = new Promise((_, reject) => {
-      ctl.signal.addEventListener("abort", () => {
-        const e = new Error("engine deadline");
-        e.name = "AbortError";
-        reject(e);
-      });
-    });
-    try {
-      const ctx = { side, pages, failedPages, signal: ctl.signal, log };
-      const r = await Promise.race([def.scan(ctx), deadline2]);
-      results.set(def.id, { pages: r.pages, findings: redactFindings(r.findings), inventory: r.inventory });
-    } catch (e) {
-      if (e instanceof NotBuiltError) {
-        results.set(def.id, { skipReason: "not-built" });
-        continue;
-      }
-      const aborted = e instanceof Error && (e.name === "AbortError" || ctl.signal.aborted);
-      const reason = aborted ? "timeout" : "crash";
-      log(`engine ${def.id} failed (${reason}) on ${side.side}: ${e instanceof Error ? e.message : String(e)}`);
-      results.set(def.id, { failure: { reason } });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (def.mutatesPage) {
-      for (const p of pages) {
-        try {
-          await p.page.setViewportSize({ ...DEFAULT_VIEWPORT });
-        } catch {
-        }
-      }
-    }
-  }
-  return results;
-}
-async function runEngines(registry, sides, config, deps, routePaths) {
-  const log = safeLog(deps);
-  const join8 = (origin, path) => {
-    const nav = `${origin.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
-    return { nav, id: normaliseUrl(nav) };
-  };
-  const headRoutes = routePaths.map((p) => join8(sides.head.origin ?? "", p));
-  const base = sides.base;
-  const baseRoutes = base === null ? [] : routePaths.map((p) => join8(base.origin ?? "", p));
-  const budgetMs = (config.totalBudgetMinutes || DEFAULT_TOTAL_BUDGET_MINUTES) * 6e4;
-  const budgetUntil = deps.now() + budgetMs;
-  let headBrowser = null;
-  let baseBrowser = null;
-  const pageEngineIds = registry.filter((e) => e.definition.input === "pages").map((e) => e.definition.id);
-  let headPages = [];
-  let headFailed = [];
-  let basePages = [];
-  let baseFailed = [];
-  let headCleanup = null;
-  let baseCleanup = null;
-  let environment = null;
-  let browserUnavailable = false;
-  if (pageEngineIds.length > 0 || registry.some((e) => e.definition.input === "pages")) {
-    try {
-      headBrowser = await deps.launchBrowser({ userAgent: "MergeDelta/1.0" });
-    } catch (e) {
-      log(`engines: no browser on the head side: ${e instanceof Error ? e.message : String(e)}`);
-      browserUnavailable = true;
-    }
-    if (headBrowser !== null) {
-      try {
-        environment = { browser: { name: "chrome", version: await headBrowser.version() }, runnerImage: deps.runnerImage() };
-        const r = await loadRoutes(headBrowser, headRoutes, deps);
-        headPages = r.loaded;
-        headFailed = r.failed;
-        headCleanup = r.cleanup;
-      } catch (e) {
-        await settleWithin(headBrowser.close());
-        throw e;
-      }
-    }
-  }
-  if (base !== null && !browserUnavailable) {
-    try {
-      baseBrowser = await deps.launchBrowser({ userAgent: "MergeDelta/1.0" });
-    } catch (e) {
-      log(`engines: no browser on the base side: ${e instanceof Error ? e.message : String(e)}`);
-      browserUnavailable = true;
-    }
-    if (baseBrowser !== null) {
-      try {
-        const baseEnv = { browser: { name: "chrome", version: await baseBrowser.version() }, runnerImage: deps.runnerImage() };
-        if (environment !== null && environment.browser.version !== baseEnv.browser.version) {
-          log(`engines: browser-mismatch (head ${environment.browser.version}, base ${baseEnv.browser.version})`);
-          await (headCleanup?.() ?? Promise.resolve());
-          if (headBrowser !== null) await settleWithin(headBrowser.close());
-          await settleWithin(baseBrowser.close());
-          return {
-            parts: registry.map((e) => {
-              const pre = preCheck(e.definition, config);
-              return pre !== null ? { kind: "skipped", skipReason: pre.skipReason, environment } : { kind: "scan-failed", failure: { reason: "browser-mismatch" }, environment };
-            }),
-            environment
-          };
-        }
-        const r = await loadRoutes(baseBrowser, baseRoutes, deps);
-        basePages = r.loaded;
-        baseFailed = r.failed;
-        baseCleanup = r.cleanup;
-      } catch (e) {
-        await settleWithin(baseBrowser.close());
-        throw e;
-      }
-    }
-  }
-  let headResults;
-  let baseResults = /* @__PURE__ */ new Map();
-  const runnable = browserUnavailable ? registry.filter((e) => e.definition.input !== "pages") : registry;
-  try {
-    headResults = await runEnginesOnSide(runnable, { ...sides.head, comparison: sides.mode }, headPages, headFailed, deps, budgetUntil, config, environment);
-    if (base !== null) baseResults = await runEnginesOnSide(runnable, { ...base, comparison: sides.mode }, basePages, baseFailed, deps, budgetUntil, config, environment);
-    if (browserUnavailable) {
-      for (const e of registry) {
-        if (e.definition.input !== "pages") continue;
-        const r = preCheck(e.definition, config) ?? { failure: { reason: "browser-unavailable" } };
-        headResults.set(e.definition.id, r);
-        baseResults.set(e.definition.id, r);
-      }
-    }
-  } finally {
-    await (headCleanup?.() ?? Promise.resolve());
-    await (baseCleanup?.() ?? Promise.resolve());
-    if (headBrowser !== null) await settleWithin(headBrowser.close());
-    if (baseBrowser !== null) await settleWithin(baseBrowser.close());
-  }
-  const parts = registry.map((entry) => {
-    const def = entry.definition;
-    const head = headResults.get(def.id);
-    const baseResult = baseResults.get(def.id);
-    if (head === void 0 || base !== null && baseResult === void 0) {
-      return { kind: "scan-failed", failure: { reason: "crash" }, environment };
-    }
-    if ("skipReason" in head) return { kind: "skipped", skipReason: head.skipReason, environment };
-    if ("failure" in head) return { kind: "scan-failed", failure: head.failure, environment };
-    if (baseResult && "failure" in baseResult) return { kind: "scan-failed", failure: baseResult.failure, environment };
-    if (base === null && def.input === "pages" && (headPages.length !== headRoutes.length || headPages.some((page) => page.status === null || page.status < 200 || page.status >= 300 || new URL(page.finalUrl).origin !== new URL(page.url).origin) || head.pages.some((page) => !page.success))) {
-      return { kind: "scan-failed", failure: { reason: "input-unavailable" }, environment };
-    }
-    return {
-      kind: "completed",
-      headPages: head.pages,
-      headFindings: head.findings,
-      ...def.id === "bundle" && sides.base && sides.mode === "in-job-merge-base" && head.inventory && baseResult && "inventory" in baseResult && baseResult.inventory ? { bundleReport: {
-        ...compareBundles(
-          baseResult.inventory,
-          head.inventory,
-          committedJson(sides.head.repoDir, sides.head.sha, "mergedelta.budgets.json")
-        ),
-        ...lockReport(sides.base, sides.head, baseResult.inventory, head.inventory)
-      } } : {},
-      ...base !== null && baseResult && !("skipReason" in baseResult) && (baseResult.pages.length > 0 || baseResult.findings.length > 0 || sides.mode === "in-job-merge-base") ? { base: { mode: sides.mode, sha: base.sha, deploymentVerified: sides.deploymentVerified, pages: baseResult.pages, findings: baseResult.findings } } : {},
-      environment: environment ?? { browser: { name: "chrome", version: "unknown" }, runnerImage: null }
-    };
-  });
-  return { parts, environment };
-}
+var flagsDiffer = (a, b) => a.password !== b.password || a.challenge !== b.challenge || a.modal !== b.modal || b.main && !a.main || b.heading && !a.heading;
 
-// ../engine-a11y/src/runner/runAxe.ts
-var import_node_url2 = require("node:url");
-var import_node_fs3 = require("node:fs");
-var import_meta2 = {};
-async function runAxeOnPage(page, url, viewport, opts = {}) {
-  const { timeout = 3e4, disabledRules = [], runOnly } = opts;
-  await page.setViewportSize({ width: viewport, height: 768 });
-  if (opts.skipNavigation !== true) {
-    await page.goto(url, { waitUntil: "networkidle", timeout });
-  }
-  const axePath = opts.axePath ?? await resolveAxePath();
-  await page.addScriptTag({ path: axePath });
-  await injectIntoSameOriginFrames(page, axePath);
-  const axeOptions = {
-    ...runOnly !== void 0 && runOnly.length > 0 ? { runOnly: { type: "tag", values: [...runOnly] } } : {},
-    rules: Object.fromEntries(disabledRules.map((id) => [id, { enabled: false }]))
-  };
-  const startMs = Date.now();
-  const axeRunner = (options) => {
-    const w = globalThis;
-    const doc = w.document;
-    const STABLE_ATTRS = ["name", "type", "role", "href", "src", "for", "aria-label", "alt", "title", "placeholder", "data-testid", "action", "value"];
-    const stableId = (id) => id !== "" && !/\d{3,}|[:«»]/.test(id) && id.length <= 60;
-    const stableClasses = (el) => [...el.classList ?? []].filter((c) => /^[A-Za-z][\w-]*$/.test(c) && !/\d/.test(c)).sort().slice(0, 2);
-    const clip = (v) => v.replace(/\s+/g, " ").trim().slice(0, 60);
-    const describe = (el, self) => {
-      const tag = String(el.localName ?? el.nodeName ?? "").toLowerCase();
-      const id = typeof el.id === "string" ? el.id : "";
-      if (stableId(id)) return { text: `${tag}#${id}`, anchored: true };
-      const role = el.getAttribute?.("role");
-      if (!self) return { text: typeof role === "string" && role !== "" ? `${tag}[role="${clip(role)}"]` : tag, anchored: false };
-      let attrs = "";
-      for (const a of STABLE_ATTRS) {
-        const v = el.getAttribute?.(a);
-        if (typeof v === "string" && v !== "") attrs += `[${a}="${clip(v)}"]`;
-      }
-      if (attrs !== "") return { text: tag + attrs, anchored: false };
-      const t = clip(String(el.textContent ?? ""));
-      if (t !== "") return { text: `${tag}{${t.slice(0, 30)}}`, anchored: false };
-      return { text: tag + stableClasses(el).map((c) => `.${c}`).join(""), anchored: false };
-    };
-    const resolveTarget = (target) => {
-      const parts = Array.isArray(target) ? target : [target];
-      let root = doc;
-      let el = null;
-      for (const part of parts) {
-        const sel = Array.isArray(part) ? part[part.length - 1] : part;
-        if (typeof sel !== "string") return null;
-        el = root?.querySelector?.(sel) ?? null;
-        if (el === null) return null;
-        root = el.shadowRoot ?? (/^i?frame$/i.test(String(el.localName)) ? el.contentDocument : null) ?? el;
-      }
-      return el;
-    };
-    const keyOf = (el) => {
-      const steps = [];
-      const me = describe(el, true);
-      steps.push(me.text);
-      let cur = el.parentElement ?? el.getRootNode?.()?.host ?? null;
-      let depth = 0;
-      while (!me.anchored && cur !== null && cur !== void 0 && depth < 3) {
-        const d = describe(cur, false);
-        if (d.text !== "body" && d.text !== "html") steps.unshift(d.text);
-        if (d.anchored) break;
-        cur = cur.parentElement ?? cur.getRootNode?.()?.host ?? null;
-        depth++;
-      }
-      return steps.join(" > ");
-    };
-    return new Promise((resolve2, reject) => {
-      w.axe.run(
-        doc,
-        options,
-        (err, results2) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          for (const v of results2.violations) {
-            for (const n2 of v.nodes) {
-              try {
-                const el = resolveTarget(n2.target);
-                if (el !== null) n2.stableKey = keyOf(el);
-              } catch {
-              }
-            }
-          }
-          resolve2(results2);
-        }
-      );
-    });
-  };
-  const results = await page.evaluate(axeRunner, axeOptions);
-  const runDuration = Date.now() - startMs;
-  return {
-    url,
-    viewport,
-    violations: results.violations,
-    passes: results.passes,
-    incomplete: results.incomplete,
-    inapplicable: results.inapplicable,
-    runDuration
-  };
-}
-async function injectIntoSameOriginFrames(page, axePath) {
-  const hasFrames = await page.evaluate((() => globalThis.document.querySelector("iframe, frame") !== null)).catch(() => false);
-  if (hasFrames !== true) return;
-  let source;
+// src/engines/landing.ts
+var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function landingOf(finalUrl, requested) {
+  let at, own;
   try {
-    source = (0, import_node_fs3.readFileSync)(axePath, "utf-8");
+    at = new URL(finalUrl);
+    own = new URL(requested);
   } catch {
-    return;
+    return null;
   }
-  const inject = (src) => {
-    let n2 = 0;
-    const walk = (doc) => {
-      for (const f of doc.querySelectorAll("iframe, frame")) {
-        let d = null;
-        try {
-          d = f.contentDocument;
-        } catch {
-          d = null;
-        }
-        if (d === null || d === void 0) continue;
-        if (!f.contentWindow.axe) {
-          const s = d.createElement("script");
-          s.textContent = src;
-          (d.head ?? d.documentElement).appendChild(s);
-          n2++;
-        }
-        walk(d);
-      }
-    };
-    walk(globalThis.document);
-    return n2;
-  };
-  await page.evaluate(inject, source).catch(() => 0);
-}
-async function resolveAxePath() {
-  const { createRequire: createRequire2 } = await import("module");
-  const metaUrl = import_meta2.url;
-  const base = typeof metaUrl === "string" && metaUrl.startsWith("file:") ? metaUrl : (0, import_node_url2.pathToFileURL)(process.argv[1] ?? process.cwd()).href;
-  const req = createRequire2(base);
-  try {
-    return req.resolve("axe-core/axe.min.js");
-  } catch {
-    return req.resolve("axe-core/axe.js");
-  }
-}
-
-// ../engine-a11y/src/rules.ts
-var A11Y_RUN_ONLY_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-var POSSIBLE_CONFIDENCE_RULES = /* @__PURE__ */ new Set([
-  "color-contrast",
-  "color-contrast-enhanced",
-  "link-in-text-block"
-]);
-var DEFAULT_CONFIDENCE = "likely";
-function confidenceFor(ruleId) {
-  return POSSIBLE_CONFIDENCE_RULES.has(ruleId) ? "possible" : DEFAULT_CONFIDENCE;
-}
-var MERGE_DELTA_FIX = {
-  "image-alt": `Add an alt attribute describing the image's purpose, or alt="" if it is purely decorative.`,
-  "button-name": "Give the button accessible text: inner text, an aria-label, or a visually-hidden label.",
-  "link-name": "Give the link accessible text (inner text, aria-label, or an image alt inside it).",
-  "label": 'Associate a <label for="\u2026"> (or aria-label) with the input so its purpose is announced.',
-  "heading-order": "Use heading levels in order (h1 \u2192 h2 \u2192 h3) without skipping, so the outline stays navigable.",
-  "html-has-lang": `Add lang="en" (the page's language) to the <html> element.`,
-  "html-lang-valid": "Use a valid BCP-47 language code in the <html lang> attribute.",
-  "document-title": "Give the page a <title> that describes its content.",
-  "frame-title": "Give the iframe a title attribute describing its content.",
-  "color-contrast": "Raise the text/background contrast to at least 4.5:1 (3:1 for large text).",
-  "aria-required-attr": 'Add the ARIA attributes the role requires (e.g. aria-checked for role="checkbox").',
-  "aria-valid-attr": "Fix the misspelled ARIA attribute name.",
-  "aria-valid-attr-value": "Give the ARIA attribute one of its valid values.",
-  "aria-hidden-focus": "Remove aria-hidden from the focusable element, or make it unfocusable.",
-  "aria-input-field-name": "Give the ARIA input field an accessible name (aria-label or <label>).",
-  "aria-toggle-field-name": "Give the ARIA toggle (checkbox/switch) an accessible name.",
-  "bypass": "Add a skip link to the main content, or use landmark regions with headings.",
-  "duplicate-id": "Make the id unique \u2014 duplicate ids break label/ARIA references.",
-  "duplicate-id-active": "Make the id unique \u2014 duplicate ids break label/ARIA references.",
-  "duplicate-id-aria": "Make the id unique \u2014 duplicate ids break ARIA references.",
-  "list": "Use proper list markup (<ul>/<ol> with <li>) for list content.",
-  "definition-list": "Use <dl>/<dt>/<dd> for description lists.",
-  "listitem": "Place <li> elements inside a <ul> or <ol>.",
-  "meta-viewport": "Avoid user-scalable=no and maximum-scale in the viewport meta tag.",
-  "region": 'Wrap the content in a landmark region (header/nav/main/footer) or add role="region".',
-  "page-has-heading-one": "Give the page a top-level <h1> that names it.",
-  "landmark-one-main": "Wrap the primary content in a <main> element.",
-  "page-has-heading-one-idempotent": "Give the page a top-level <h1> that names it.",
-  "tabindex": "Remove the positive tabindex; let DOM order define focus order.",
-  "skip-link": "Make the skip link visible on focus and point it at the main content."
-};
-function fixFor(ruleId, axeHelp) {
-  return MERGE_DELTA_FIX[ruleId] ?? axeHelp;
-}
-var PINNED_RULES = [
-  "color-contrast",
-  "image-alt",
-  "button-name",
-  "link-name",
-  "label",
-  "heading-order",
-  "html-has-lang",
-  "html-lang-valid",
-  "document-title",
-  "frame-title",
-  "aria-required-attr",
-  "aria-valid-attr",
-  "aria-valid-attr-value",
-  "aria-hidden-body",
-  "aria-hidden-focus",
-  "aria-input-field-name",
-  "aria-toggle-field-name",
-  "bypass",
-  "duplicate-id-active",
-  "duplicate-id-aria",
-  "focus-trap",
-  "keyboard",
-  "skip-link",
-  "tabindex",
-  "duplicate-id"
-];
-var RULE_CONFIDENCE = {};
-for (const r of PINNED_RULES) RULE_CONFIDENCE[r] = confidenceFor(r);
-
-// ../engine-a11y/src/findings/mapViolations.ts
-var TAG_TO_CRITERION = {
-  wcag111: "1.1.1 Non-text Content",
-  wcag121: "1.2.1 Audio-only and Video-only",
-  wcag122: "1.2.2 Captions (Prerecorded)",
-  wcag123: "1.2.3 Audio Description or Media Alternative",
-  wcag124: "1.2.4 Captions (Live)",
-  wcag125: "1.2.5 Audio Description (Prerecorded)",
-  wcag131: "1.3.1 Info and Relationships",
-  wcag132: "1.3.2 Meaningful Sequence",
-  wcag133: "1.3.3 Sensory Characteristics",
-  wcag134: "1.3.4 Orientation",
-  wcag135: "1.3.5 Identify Input Purpose",
-  wcag141: "1.4.1 Use of Color",
-  wcag142: "1.4.2 Audio Control",
-  wcag143: "1.4.3 Contrast (Minimum)",
-  wcag144: "1.4.4 Resize Text",
-  wcag145: "1.4.5 Images of Text",
-  wcag1410: "1.4.10 Reflow",
-  wcag1411: "1.4.11 Non-text Contrast",
-  wcag1412: "1.4.12 Text Spacing",
-  wcag1413: "1.4.13 Content on Hover or Focus",
-  wcag212: "2.1.2 No Keyboard Trap",
-  wcag214: "2.1.4 Character Key Shortcuts",
-  wcag211: "2.1.1 Keyboard",
-  wcag221: "2.2.1 Timing Adjustable",
-  wcag222: "2.2.2 Pause, Stop, Hide",
-  wcag231: "2.3.1 Three Flashes or Below Threshold",
-  wcag241: "2.4.1 Bypass Blocks",
-  wcag242: "2.4.2 Page Titled",
-  wcag243: "2.4.3 Focus Order",
-  wcag244: "2.4.4 Link Purpose (In Context)",
-  wcag245: "2.4.5 Multiple Ways",
-  wcag246: "2.4.6 Headings and Labels",
-  wcag247: "2.4.7 Focus Visible",
-  wcag2411: "2.4.11 Focus Appearance",
-  wcag251: "2.5.1 Pointer Gestures",
-  wcag252: "2.5.2 Pointer Cancellation",
-  wcag253: "2.5.3 Label in Name",
-  wcag254: "2.5.4 Motion Actuation",
-  wcag311: "3.1.1 Language of Page",
-  wcag312: "3.1.2 Language of Parts",
-  wcag321: "3.2.1 On Focus",
-  wcag322: "3.2.2 On Input",
-  wcag323: "3.2.3 Consistent Navigation",
-  wcag324: "3.2.4 Consistent Identification",
-  wcag326: "3.2.6 Consistent Help",
-  wcag331: "3.3.1 Error Identification",
-  wcag332: "3.3.2 Labels or Instructions",
-  wcag333: "3.3.3 Error Suggestion",
-  wcag334: "3.3.4 Error Prevention (Legal, Financial, Data)",
-  wcag337: "3.3.7 Redundant Entry",
-  wcag338: "3.3.8 Accessible Authentication (Minimum)",
-  wcag411: "4.1.1 Parsing",
-  wcag412: "4.1.2 Name, Role, Value",
-  wcag413: "4.1.3 Status Messages"
-};
-var RULE_EFFORT = {
-  "color-contrast": "medium",
-  "image-alt": "low",
-  "button-name": "low",
-  "link-name": "low",
-  "label": "low",
-  "heading-order": "low",
-  "html-has-lang": "low",
-  "html-lang-valid": "low",
-  "document-title": "low",
-  "frame-title": "low",
-  "aria-required-attr": "low",
-  "aria-valid-attr": "low",
-  "aria-valid-attr-value": "low",
-  "aria-hidden-body": "low",
-  "aria-hidden-focus": "medium",
-  "aria-input-field-name": "low",
-  "aria-toggle-field-name": "low",
-  "bypass": "medium",
-  "duplicate-id-active": "low",
-  "duplicate-id-aria": "low",
-  "focus-trap": "high",
-  "keyboard": "high",
-  "skip-link": "medium",
-  "tabindex": "medium"
-};
-function effortFor(ruleId) {
-  return RULE_EFFORT[ruleId] ?? "medium";
-}
-function wcagVersionFor(tags) {
-  if (tags.some((t) => t.startsWith("wcag22"))) return "2.2";
-  if (tags.some((t) => t.startsWith("wcag21"))) return "2.1";
-  if (tags.some((t) => t.startsWith("wcag2"))) return "2.0";
-  return void 0;
-}
-function wcagCriterionFor(tags) {
-  for (const tag of tags) {
-    const criterion = TAG_TO_CRITERION[tag];
-    if (criterion) return criterion;
-  }
-  return void 0;
-}
-function wcagLabelFor(violation) {
-  const criterion = wcagCriterionFor(violation.tags);
-  if (!criterion) return void 0;
-  const version = wcagVersionFor(violation.tags) ?? "2.1";
-  return `WCAG ${version} \xB7 ${criterion}`;
-}
-function selectorText(part) {
-  return Array.isArray(part) ? part.map(selectorText).join(" >>> ") : String(part);
-}
-function primarySelectorOf(violation) {
-  const first = violation.nodes[0];
-  if (!first) return "";
-  const candidates = (Array.isArray(first.target) ? first.target : [first.target]).map(selectorText);
-  const withoutNth = candidates.find((c) => !c.includes(":nth-child") && !c.includes(":nth-of-type"));
-  return withoutNth ?? candidates[0] ?? "";
-}
-function wcagLevelFor(tags) {
-  if (tags.includes("wcag2a") || tags.includes("wcag21a") || tags.includes("wcag22a")) return "A";
-  if (tags.includes("wcag2aa") || tags.includes("wcag21aa") || tags.includes("wcag22aa")) return "AA";
-  if (tags.includes("wcag2aaa") || tags.includes("wcag21aaa") || tags.includes("wcag22aaa")) return "AAA";
-  return void 0;
-}
-function impactToKind(impact) {
-  return impact === "critical" || impact === "serious" ? "cause" : "symptom";
-}
-function buildFix(violation) {
-  const firstNode = violation.nodes[0];
-  const summary2 = firstNode?.failureSummary ?? "";
-  const lines = summary2.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("Fix any") && !l.startsWith("Fix all"));
-  if (lines.length > 0) {
-    return lines[0];
-  }
-  return violation.help;
-}
-function mapViolation(violation, pageUrl, viewport) {
-  const impact = violation.impact ?? "minor";
-  const selectors = violation.nodes.map((n2) => {
-    const target = (Array.isArray(n2.target) ? n2.target : [n2.target]).map(selectorText);
-    const withoutNth = target.find((c) => !c.includes(":nth-child") && !c.includes(":nth-of-type"));
-    return withoutNth ?? target.join(" > ");
-  });
+  const names = [own.origin, own.host].flatMap((x) => [x, encodeURIComponent(x), encodeURIComponent(encodeURIComponent(x))]);
+  const mine = new RegExp(names.map(escapeRe).join("|"), "gi");
+  const plain = (s) => s.replace(mine, "{own}");
   return {
-    ruleId: violation.id,
-    message: violation.description,
-    // Item 3: MergeDelta's own guidance first; axe's help text is the fallback
-    fix: fixFor(violation.id, buildFix(violation)),
-    impact,
-    kind: impactToKind(impact),
-    wcagCriterion: wcagCriterionFor(violation.tags),
-    wcagLabel: wcagLabelFor(violation),
-    wcagLevel: wcagLevelFor(violation.tags),
-    pageUrl,
-    viewport,
-    affectedCount: violation.nodes.length,
-    affectedSelectors: selectors,
-    primarySelector: primarySelectorOf(violation),
-    // Item 3: capped HTML snippet + axe's first failureSummary line, per node
-    snippets: violation.nodes.slice(0, 5).map((n2) => (n2.html ?? "").slice(0, 300)),
-    failureSummary: violation.nodes[0]?.failureSummary?.split("\n").find((l) => l.trim().length > 0),
-    helpUrl: violation.helpUrl,
-    effort: effortFor(violation.id)
+    host: at.origin === own.origin ? "" : at.origin,
+    path: at.pathname.replace(/\/index\.html?$/i, "/").replace(/(.)\/+$/, "$1"),
+    query: [...at.searchParams].map(([k, v]) => [plain(k), plain(v)]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+    fragment: plain(at.hash === "#" ? "" : at.hash)
   };
 }
-var MAX_ELEMENTS_PER_RULE = 50;
-function mapViolationPerElement(violation, pageUrl, viewport) {
-  const seen = /* @__PURE__ */ new Map();
-  const out = [];
-  const nodes = violation.nodes;
-  for (const n2 of nodes.slice(0, MAX_ELEMENTS_PER_RULE)) {
-    const one = mapViolation({ ...violation, nodes: [n2] }, pageUrl, viewport);
-    const raw = (n2.stableKey ?? one.primarySelector ?? "").slice(0, 110);
-    const k = seen.get(raw) ?? 0;
-    seen.set(raw, k + 1);
-    out.push({ ...one, primarySelector: k === 0 ? raw : `${raw}~${k + 1}` });
-  }
-  if (nodes.length > MAX_ELEMENTS_PER_RULE) {
-    const rest = nodes.slice(MAX_ELEMENTS_PER_RULE);
-    const over = mapViolation({ ...violation, nodes: rest }, pageUrl, viewport);
-    out.push({
-      ...over,
-      primarySelector: `(more than ${MAX_ELEMENTS_PER_RULE} elements)`,
-      message: `${violation.description} (${rest.length} more elements on this page)`
-    });
-  }
-  return out;
+function landingDiffers(a, b, ignoreValuesOf = /* @__PURE__ */ new Set()) {
+  if (a === null || b === null) return "path";
+  if (a.host !== b.host) return "host";
+  if (a.path !== b.path) return "path";
+  const q = (l) => JSON.stringify(l.query.map(([k, v]) => ignoreValuesOf.has(k) ? [k] : [k, v]));
+  if (q(a) !== q(b)) return "query";
+  return a.fragment === b.fragment ? null : "fragment";
 }
-function mapViolationsPerElement(result) {
-  return result.violations.flatMap((v) => mapViolationPerElement(v, result.url, result.viewport));
-}
-
-// ../engine-a11y/src/adapter.ts
-var A11Y_ENGINE = "a11y";
-var IMPACT_RANK = { critical: 0, serious: 1, moderate: 2, minor: 3 };
-function mergeKey(n2) {
-  return `${n2.ruleId}::${n2.pageUrl}::${n2.primarySelector ?? n2.affectedSelectors[0] ?? ""}`;
-}
-function evidenceFor(n2, viewports) {
-  const ev = [];
-  for (const sel of n2.affectedSelectors.slice(0, 5)) {
-    ev.push({ kind: "element", label: "Selector", selector: sel });
-  }
-  ev.push({ kind: "text", label: "Affected elements", value: n2.affectedCount, unit: "count" });
-  if (n2.wcagLabel) {
-    ev.push({ kind: "text", label: "WCAG criterion", value: n2.wcagLabel });
-  } else if (n2.wcagCriterion) {
-    ev.push({ kind: "text", label: "WCAG criterion", value: n2.wcagCriterion });
-  }
-  const snippet2 = n2.snippets?.[0];
-  if (snippet2 && snippet2.length > 0) ev.push({ kind: "text", label: "HTML", value: snippet2 });
-  if (n2.failureSummary) ev.push({ kind: "text", label: "axe summary", value: n2.failureSummary });
-  if (viewports.length > 0) {
-    ev.push({ kind: "text", label: "Viewports", value: [...new Set(viewports)].sort((a, b) => a - b).join(", ") });
-  }
-  if (ev.length === 0) ev.push({ kind: "text", label: "Rule", value: n2.ruleId });
-  return ev;
-}
-function toFinding(n2, ctx) {
-  const evidence = evidenceFor(n2, [n2.viewport]);
-  if (evidence.length === 0) return null;
-  const subject = (n2.primarySelector ?? n2.affectedSelectors[0] ?? "").slice(0, 120);
-  const pageUrl = n2.pageUrl || ctx.pageUrl || null;
-  const fingerprint = fingerprintFinding(A11Y_ENGINE, {
-    ruleId: n2.ruleId,
-    pageUrl: pageUrl ?? void 0,
-    primarySelector: subject
-  });
-  const helpUrl = n2.helpUrl && n2.helpUrl.startsWith("https:") ? n2.helpUrl : void 0;
-  const explanation = n2.wcagCriterion ? `${n2.message} Violates WCAG ${n2.wcagLevel ?? ""} criterion ${n2.wcagCriterion}.` : n2.message;
-  return {
-    id: `${n2.ruleId}:${subject}`,
-    engine: A11Y_ENGINE,
-    ruleId: n2.ruleId,
-    fingerprint,
-    pageUrl: pageUrl === null ? null : normaliseUrl(pageUrl),
-    severity: mapSeverity(A11Y_ENGINE, n2.ruleId, n2.impact),
-    nativeSeverity: n2.impact,
-    confidence: confidenceFor(n2.ruleId),
-    kind: n2.kind,
-    metric: null,
-    title: n2.message,
-    explanation,
-    evidence,
-    ...n2.fix ? { fix: n2.fix } : {},
-    lessons: [],
-    ...helpUrl ? { helpUrl } : {},
-    effort: n2.effort,
-    ...n2.impactPct !== void 0 ? { impactPct: n2.impactPct } : {}
-  };
-}
-function toFindings(natives, ctx) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const n2 of natives) {
-    const k = mergeKey(n2);
-    groups.set(k, [...groups.get(k) ?? [], n2]);
-  }
-  const out = [];
-  for (const group of groups.values()) {
-    const sorted = [...group].sort((a, b) => IMPACT_RANK[a.impact] - IMPACT_RANK[b.impact] || a.viewport - b.viewport);
-    const best = sorted[0];
-    const viewports = group.map((g) => g.viewport);
-    const f = toFinding(best, ctx);
-    if (!f) continue;
-    if (group.length > 1) {
-      const vs = [...new Set(viewports)].sort((a, b) => a - b);
-      const merged = [
-        ...f.evidence.filter((e) => e.label !== "Viewports"),
-        { kind: "text", label: "Viewports", value: `Seen at ${vs.map((v) => `${v} px`).join(" and ")}` }
-      ];
-      out.push({ ...f, evidence: merged });
-    } else {
-      const vs = [...new Set(viewports)].sort((a, b) => a - b);
-      const single = [
-        ...f.evidence.filter((e) => e.label !== "Viewports"),
-        { kind: "text", label: "Viewports", value: `${vs[0] ?? 0} px only` }
-      ];
-      out.push({ ...f, evidence: single });
-    }
-  }
-  return out;
-}
-
-// src/engines/a11y.ts
-var A11Y_ENGINE_VERSION = "0.2.0";
-var A11Y_VIEWPORTS = [1280, 375];
-function pageAdapterOf(p) {
-  return {
-    evaluate: (fn, arg) => p.evaluate(fn, arg),
-    addScriptTag: (opts) => p.addScriptTag(opts),
-    setViewportSize: (size) => p.setViewportSize(size),
-    // never called under skipNavigation; the contract forbids engines from navigating anyway
-    goto: async () => {
-      throw new Error("The a11y engine must not navigate the shared page (engine contract).");
-    },
-    close: async () => {
-      throw new Error("The a11y engine must not close the shared page (engine contract).");
-    }
-  };
-}
-async function scanLoadedPageNative(page, viewport, deps) {
-  const result = await runAxeOnPage(pageAdapterOf(page.page), page.url, viewport, {
-    skipNavigation: true,
-    axePath: deps.axePath,
-    runOnly: [...deps.runOnlyTags ?? A11Y_RUN_ONLY_TAGS]
-  });
-  return mapViolationsPerElement(result);
-}
-async function scanLoadedPage(page, deps) {
-  const viewports = deps.viewports ?? A11Y_VIEWPORTS;
-  const natives = [];
-  const viewportsRun = [];
-  for (const viewport of viewports) {
-    natives.push(...await scanLoadedPageNative(page, viewport, deps));
-    viewportsRun.push(viewport);
-  }
-  const findings = toFindings(natives, { engineVersion: A11Y_ENGINE_VERSION, pageUrl: page.url });
-  return { findings, viewportsRun };
-}
-function a11yEngine(deps) {
-  return {
-    id: "a11y",
-    version: A11Y_ENGINE_VERSION,
-    input: "pages",
-    timeoutMs: 18e4,
-    mutatesPage: true,
-    // injects axe and resizes the viewport (addendum A4)
-    async scan(ctx) {
-      const pages = [];
-      const findings = [];
-      for (const page of ctx.pages) {
-        if (ctx.signal.aborted) break;
-        let ok = true;
-        try {
-          const r = await scanLoadedPage(page, deps);
-          findings.push(...r.findings);
-        } catch (e) {
-          ctx.log(`a11y: ${page.url} failed: ${e instanceof Error ? e.message : String(e)}`);
-          ok = false;
-        }
-        pages.push({ url: page.url, success: ok, ...ok ? {} : { failureReason: "crash" } });
-      }
-      for (const failed of ctx.failedPages) pages.push({ ...failed });
-      return { pages, findings };
-    }
-  };
+function onlyValuesDiffer(a, b) {
+  return a !== null && b !== null && landingDiffers(a, b, new Set([...a.query, ...b.query].map(([k]) => k))) === null;
 }
 
 // ../engine-seo/src/checks/meta.ts
@@ -29855,7 +29138,7 @@ function checkCanonicalTarget(page, baseUrl = page.url) {
     currentValue: page.canonical.slice(0, 300)
   }];
 }
-function scanLoadedPage2(loaded, opts = {}) {
+function scanLoadedPage(loaded, opts = {}) {
   const page = pageDataFromLoaded(loaded);
   const findings = [
     ...checkMeta(page),
@@ -29924,7 +29207,7 @@ var PR_SCAN_RULES = {
   "duplicate-title": "likely",
   "duplicate-meta-description": "likely"
 };
-var RULE_CONFIDENCE2 = {
+var RULE_CONFIDENCE = {
   ...PR_SCAN_RULES,
   "thin-content": "possible",
   "images-missing-alt": "likely",
@@ -29935,8 +29218,8 @@ var RULE_CONFIDENCE2 = {
   "keyword-density-too-high": "possible",
   "broken-internal-link": "likely"
 };
-function confidenceFor2(ruleId) {
-  return RULE_CONFIDENCE2[ruleId] ?? "possible";
+function confidenceFor(ruleId) {
+  return RULE_CONFIDENCE[ruleId] ?? "possible";
 }
 
 // ../engine-seo/src/adapter.ts
@@ -29960,7 +29243,7 @@ function subjectFor(n2) {
   const first = n2.affectedElements?.[0];
   return first !== void 0 && first.length > 0 ? first.slice(0, 80) : "page";
 }
-function evidenceFor2(n2) {
+function evidenceFor(n2) {
   const ev = [];
   if (n2.currentValue !== void 0) ev.push({ kind: "text", label: "Current", value: n2.currentValue });
   if (n2.recommendedValue !== void 0) ev.push({ kind: "text", label: "Recommended", value: n2.recommendedValue });
@@ -29972,8 +29255,8 @@ function evidenceFor2(n2) {
   }
   return ev;
 }
-function toFinding2(n2, ctx) {
-  const evidence = evidenceFor2(n2);
+function toFinding(n2, ctx) {
+  const evidence = evidenceFor(n2);
   if (evidence.length === 0) return null;
   const pageUrl = n2.pageUrl || ctx.pageUrl || null;
   const subject = subjectFor(n2);
@@ -29991,7 +29274,7 @@ function toFinding2(n2, ctx) {
     pageUrl: pageUrl === null ? null : normaliseUrl(pageUrl),
     severity: mapSeverity(SEO_ENGINE, n2.checkId, n2.impact),
     nativeSeverity: n2.impact,
-    confidence: confidenceFor2(n2.checkId),
+    confidence: confidenceFor(n2.checkId),
     kind: n2.kind,
     metric: null,
     title: n2.title,
@@ -30003,11 +29286,11 @@ function toFinding2(n2, ctx) {
     effort: n2.effort
   };
 }
-function toFindings2(natives, ctx) {
+function toFindings(natives, ctx) {
   const out = [];
   const seen = /* @__PURE__ */ new Map();
   for (const n2 of natives) {
-    let f = toFinding2(n2, ctx);
+    let f = toFinding(n2, ctx);
     if (!f) continue;
     const k = seen.get(f.fingerprint) ?? 0;
     seen.set(f.fingerprint, k + 1);
@@ -30053,13 +29336,13 @@ function seoEngine() {
           } catch {
             dom = void 0;
           }
-          const r = scanLoadedPage2(
+          const r = scanLoadedPage(
             { url: page.url, finalUrl: page.finalUrl, status: page.status, headers: page.headers, html: page.html, ...isSnapshot(dom) ? { dom } : {} },
             // MD-103: preview deploys send X-Robots-Tag: noindex; not like-for-like with production
             { headerRobots: ctx.side.comparison !== "production-paired" }
           );
           pageDatas.push(r.page);
-          findings.push(...toFindings2(r.findings, { engineVersion: SEO_ENGINE_VERSION, pageUrl: page.url }));
+          findings.push(...toFindings(r.findings, { engineVersion: SEO_ENGINE_VERSION, pageUrl: page.url }));
           pages.push({ url: page.url, success: true });
         } catch (e) {
           ctx.log(`seo: ${page.url} failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -30073,7 +29356,7 @@ function seoEngine() {
             ...duplicateFindings(findDuplicateTitles(pageDatas)),
             ...duplicateFindings(findDuplicateMetaDescriptions(pageDatas))
           ];
-          findings.push(...toFindings2(dups, { engineVersion: SEO_ENGINE_VERSION }).map((f) => ({ ...f, scanUnit: CROSS_PAGE_UNIT })));
+          findings.push(...toFindings(dups, { engineVersion: SEO_ENGINE_VERSION }).map((f) => ({ ...f, scanUnit: CROSS_PAGE_UNIT })));
         } catch (e) {
           ctx.log(`seo: cross-page duplicate check failed: ${e instanceof Error ? e.message : String(e)}`);
           crossPageFailed = true;
@@ -30081,6 +29364,951 @@ function seoEngine() {
       }
       for (const failed of ctx.failedPages) pages.push({ ...failed });
       if (crossPageFailed || ctx.signal.aborted || pages.some((p) => !p.success)) pages.push({ url: `unit:${CROSS_PAGE_UNIT}`, success: false, failureReason: "other" });
+      return { pages, findings };
+    }
+  };
+}
+
+// src/engines/orchestrate.ts
+var HTML_CAP = 2 * 1024 * 1024;
+var READS_HTML = /* @__PURE__ */ new Set(["seo", "security", "links"]);
+var NAV_TIMEOUT_MS = 3e4;
+var DEFAULT_VIEWPORT = { width: 1280, height: 720 };
+function safeLog(deps) {
+  return (msg) => deps.log(redactText(cleanReason(msg, 400)));
+}
+async function responseMeta(nav, page) {
+  const r = nav ?? null;
+  const call = async (v) => typeof v === "function" ? await v.call(r) : v;
+  const status = r === null ? null : await call(r.status) ?? null;
+  const raw = r === null ? {} : await call(r.allHeaders) ?? await call(r.headers) ?? {};
+  const headers = {};
+  for (const [k, v] of Object.entries(raw)) headers[k.toLowerCase()] = String(v);
+  let finalUrl = null;
+  try {
+    finalUrl = typeof page.url === "function" ? page.url() : null;
+  } catch {
+    finalUrl = null;
+  }
+  return { status: typeof status === "number" ? status : null, headers, finalUrl: finalUrl && /^https?:/.test(finalUrl) ? finalUrl : null };
+}
+function isPageStatus(status) {
+  return status !== null && status >= 200 && status < 300;
+}
+var routeOf = (p) => {
+  const u = new URL(p.nav ?? p.url);
+  return u.pathname + u.search + u.hash;
+};
+function addressNow(p) {
+  try {
+    const at = p.page.url?.();
+    return at !== void 0 && /^https?:/.test(at) ? at : p.finalUrl;
+  } catch {
+    return p.finalUrl;
+  }
+}
+async function movedPages(head, base, address, screen, log, observed, unconfirmed) {
+  const at = (p) => landingOf(address(p), p.nav ?? p.url);
+  const onBase = new Map(base.map((p) => [routeOf(p), p])), moved = /* @__PURE__ */ new Set();
+  for (const p of head) {
+    const b = onBase.get(routeOf(p));
+    const id = idOf(p.url);
+    const h4 = at(p), was = b === void 0 ? null : at(b);
+    const part = b === void 0 ? null : landingDiffers(h4, was);
+    if (part !== null) {
+      log(`route ${new URL(p.url).pathname} opened another ${part === "host" ? "site" : part === "path" ? "page" : "screen"} on the PR than on the base (the ${part} differs): not compared`);
+      if (part !== "query" || !onlyValuesDiffer(h4, was)) {
+        moved.add(id);
+        continue;
+      }
+      observed.add(id);
+    }
+    const [now, then] = await Promise.all([screen(p), b === void 0 ? void 0 : screen(b)]);
+    const doubt = screenDoubt(now, then);
+    if (doubt === null) continue;
+    if (doubt === "other") moved.add(id);
+    if (doubt === "unsure" && b !== void 0) observed.add(id);
+    if (!unconfirmed.has(p.url)) log(`route ${new URL(p.url).pathname} ${doubt === "edited" ? "shows a changed screen on the PR: compared, but an earlier finding on it can't be confirmed as fixed" : "has uncertain screen identity: not compared"}`);
+    unconfirmed.add(p.url);
+  }
+  return moved;
+}
+var idOf = (url) => {
+  const u = new URL(url);
+  return u.pathname + u.search;
+};
+function withoutMoved(s, moved) {
+  if (moved.size === 0) return s;
+  const gone = s.loaded.filter((p) => moved.has(idOf(p.url)));
+  return { loaded: s.loaded.filter((p) => !moved.has(idOf(p.url))), failed: [...s.failed, ...gone.map((p) => ({ url: p.url, success: false, failureReason: "other" }))] };
+}
+function resultWithoutMoved(r, engine, moved, side) {
+  if (moved.size === 0 || !("pages" in r)) return r;
+  const hit = (url) => {
+    try {
+      return url !== null && moved.has(idOf(url));
+    } catch {
+      return false;
+    }
+  };
+  const cross = `unit:${CROSS_PAGE_UNIT}`;
+  return {
+    ...r,
+    pages: [
+      ...r.pages.filter((p) => engine !== "seo" || p.url !== cross).map((p) => hit(p.url) ? { url: p.url, success: false, failureReason: "other" } : p),
+      ...engine === "seo" ? [{ url: cross, success: false, failureReason: "other" }] : []
+    ],
+    findings: side === "base" ? r.findings : r.findings.filter((f) => !hit(f.pageUrl))
+  };
+}
+async function loadRoutes(browser, routes, deps) {
+  const context2 = await browser.newContext({
+    userAgent: "MergeDelta/1.0",
+    // 1-6a hardening, minus the egress proxy (the sites are the PR's own builds or its own
+    // production/preview; the scan job is unprivileged either way):
+    serviceWorkers: "block",
+    bypassCSP: true,
+    // axe injection would be blocked by a CSP otherwise
+    viewport: { ...DEFAULT_VIEWPORT }
+  });
+  if (typeof context2.route === "function") {
+    const injected = PREVIEW_INJECTIONS.map((i) => i.path);
+    await context2.route((u) => injected.some((path) => u.pathname.startsWith(path)), (r) => r.abort());
+  }
+  const loaded = [];
+  const failed = [];
+  const cleanup = async () => {
+    for (const p of loaded) await settleWithin(p.page.close());
+    await settleWithin(context2.close());
+  };
+  try {
+    for (const route of routes) {
+      const page = await context2.newPage();
+      try {
+        const nav = await page.goto(route.nav, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+        const meta = await responseMeta(nav, page);
+        if (!isPageStatus(meta.status)) {
+          deps.log(redactText(cleanReason(`route ${route.nav} returned ${meta.status === null ? "no HTTP status" : `HTTP ${meta.status}`}; not scanned`)));
+          failed.push({ url: route.id, success: false, failureReason: "http-error", ...meta.status === null ? {} : { httpStatus: meta.status } });
+          await settleWithin(page.close());
+          continue;
+        }
+        const html = await page.content();
+        const screen = await readScreen(page);
+        loaded.push({
+          url: route.id,
+          nav: route.nav,
+          finalUrl: meta.finalUrl ?? route.nav,
+          status: meta.status,
+          headers: meta.headers,
+          html: html.length > HTML_CAP ? html.slice(0, HTML_CAP) : html,
+          ...html.length > HTML_CAP ? { htmlCut: true } : {},
+          page,
+          screen
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        deps.log(redactText(cleanReason(`route ${route.nav} failed to load: ${msg}`)));
+        failed.push({ url: route.id, success: false, failureReason: "navigation" });
+        await settleWithin(page.close());
+      }
+    }
+  } catch (e) {
+    deps.log(redactText(cleanReason(`context failed: ${e instanceof Error ? e.message : String(e)}`)));
+  }
+  return { loaded, failed, cleanup };
+}
+function preCheck(def, config) {
+  if (config.enabled[def.id] === false) return { skipReason: "disabled" };
+  if (def.notBuilt === true) return { skipReason: "not-built" };
+  return null;
+}
+async function runEnginesOnSide(entries, side, pages, failedPages, deps, budgetUntil, config, environment) {
+  const results = /* @__PURE__ */ new Map();
+  const log = safeLog(deps);
+  const ordered = [...entries].sort((a, b) => Number(a.definition.mutatesPage) - Number(b.definition.mutatesPage));
+  for (const entry of ordered) {
+    const def = entry.definition;
+    const pre = preCheck(def, config);
+    if (pre !== null) {
+      results.set(def.id, pre);
+      continue;
+    }
+    if (def.input === "build-output" && side.buildOutputDir === null) {
+      results.set(def.id, { skipReason: "needs-local-build" });
+      continue;
+    }
+    if (def.input === "repository" && side.repoDir === null) {
+      results.set(def.id, { failure: { reason: "input-unavailable" } });
+      continue;
+    }
+    if (deps.now() > budgetUntil) {
+      log(`engines: budget exhausted before ${def.id}`);
+      results.set(def.id, { failure: { reason: "budget-exhausted" } });
+      continue;
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(def.timeoutMs, 6e5));
+    const deadline2 = new Promise((_, reject) => {
+      ctl.signal.addEventListener("abort", () => {
+        const e = new Error("engine deadline");
+        e.name = "AbortError";
+        reject(e);
+      });
+    });
+    try {
+      const ctx = { side, pages, failedPages, signal: ctl.signal, log };
+      const r = await Promise.race([def.scan(ctx), deadline2]);
+      results.set(def.id, { pages: r.pages, findings: redactFindings(r.findings), inventory: r.inventory });
+    } catch (e) {
+      if (e instanceof NotBuiltError) {
+        results.set(def.id, { skipReason: "not-built" });
+        continue;
+      }
+      const aborted = e instanceof Error && (e.name === "AbortError" || ctl.signal.aborted);
+      const reason = aborted ? "timeout" : "crash";
+      log(`engine ${def.id} failed (${reason}) on ${side.side}: ${e instanceof Error ? e.message : String(e)}`);
+      results.set(def.id, { failure: { reason } });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (def.mutatesPage) {
+      for (const p of pages) {
+        try {
+          await p.page.setViewportSize({ ...DEFAULT_VIEWPORT });
+        } catch {
+        }
+      }
+    }
+  }
+  return results;
+}
+async function runEngines(registry, sides, config, deps, routePaths) {
+  const log = safeLog(deps);
+  const join8 = (origin, path) => {
+    const nav = `${origin.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
+    return { nav, id: normaliseUrl(nav) };
+  };
+  const headRoutes = routePaths.map((p) => join8(sides.head.origin ?? "", p));
+  const base = sides.base;
+  const baseRoutes = base === null ? [] : routePaths.map((p) => join8(base.origin ?? "", p));
+  const budgetMs = (config.totalBudgetMinutes || DEFAULT_TOTAL_BUDGET_MINUTES) * 6e4;
+  const budgetUntil = deps.now() + budgetMs;
+  let headBrowser = null;
+  let baseBrowser = null;
+  const pageEngineIds = registry.filter((e) => e.definition.input === "pages").map((e) => e.definition.id);
+  let headPages = [];
+  let headFailed = [];
+  let basePages = [];
+  let baseFailed = [];
+  let headCleanup = null;
+  let baseCleanup = null;
+  let environment = null;
+  let browserUnavailable = false;
+  if (pageEngineIds.length > 0 || registry.some((e) => e.definition.input === "pages")) {
+    try {
+      headBrowser = await deps.launchBrowser({ userAgent: "MergeDelta/1.0" });
+    } catch (e) {
+      log(`engines: no browser on the head side: ${e instanceof Error ? e.message : String(e)}`);
+      browserUnavailable = true;
+    }
+    if (headBrowser !== null) {
+      try {
+        environment = { browser: { name: "chrome", version: await headBrowser.version() }, runnerImage: deps.runnerImage() };
+        const r = await loadRoutes(headBrowser, headRoutes, deps);
+        headPages = r.loaded;
+        headFailed = r.failed;
+        headCleanup = r.cleanup;
+      } catch (e) {
+        await settleWithin(headBrowser.close());
+        throw e;
+      }
+    }
+  }
+  if (base !== null && !browserUnavailable) {
+    try {
+      baseBrowser = await deps.launchBrowser({ userAgent: "MergeDelta/1.0" });
+    } catch (e) {
+      log(`engines: no browser on the base side: ${e instanceof Error ? e.message : String(e)}`);
+      browserUnavailable = true;
+    }
+    if (baseBrowser !== null) {
+      try {
+        const baseEnv = { browser: { name: "chrome", version: await baseBrowser.version() }, runnerImage: deps.runnerImage() };
+        if (environment !== null && environment.browser.version !== baseEnv.browser.version) {
+          log(`engines: browser-mismatch (head ${environment.browser.version}, base ${baseEnv.browser.version})`);
+          await (headCleanup?.() ?? Promise.resolve());
+          if (headBrowser !== null) await settleWithin(headBrowser.close());
+          await settleWithin(baseBrowser.close());
+          return {
+            parts: registry.map((e) => {
+              const pre = preCheck(e.definition, config);
+              return pre !== null ? { kind: "skipped", skipReason: pre.skipReason, environment } : { kind: "scan-failed", failure: { reason: "browser-mismatch" }, environment };
+            }),
+            environment,
+            unconfirmed: []
+          };
+        }
+        const r = await loadRoutes(baseBrowser, baseRoutes, deps);
+        basePages = r.loaded;
+        baseFailed = r.failed;
+        baseCleanup = r.cleanup;
+      } catch (e) {
+        await settleWithin(baseBrowser.close());
+        throw e;
+      }
+    }
+  }
+  const observed = /* @__PURE__ */ new Set(), unconfirmed = /* @__PURE__ */ new Set();
+  if (base !== null) {
+    const moved = await movedPages(headPages, basePages, (p) => p.finalUrl, (p) => p.screen ?? null, log, observed, unconfirmed);
+    ({ loaded: headPages, failed: headFailed } = withoutMoved({ loaded: headPages, failed: headFailed }, moved));
+  }
+  const redirected = [];
+  const cutHtml = headPages.filter((p) => p.htmlCut === true).map((p) => ({ url: `unit:${RULE_PARTIAL_UNIT}*:${pagePathOf(p.url)}`, success: false, failureReason: "other" }));
+  let headResults;
+  let baseResults = /* @__PURE__ */ new Map();
+  const runnable = browserUnavailable ? registry.filter((e) => e.definition.input !== "pages") : registry;
+  try {
+    headResults = await runEnginesOnSide(runnable, { ...sides.head, comparison: sides.mode }, headPages, headFailed, deps, budgetUntil, config, environment);
+    if (base !== null) baseResults = await runEnginesOnSide(runnable, { ...base, comparison: sides.mode }, basePages, baseFailed, deps, budgetUntil, config, environment);
+    if (browserUnavailable) {
+      for (const e of registry) {
+        if (e.definition.input !== "pages") continue;
+        const r = preCheck(e.definition, config) ?? { failure: { reason: "browser-unavailable" } };
+        headResults.set(e.definition.id, r);
+        baseResults.set(e.definition.id, r);
+      }
+    }
+    if (base !== null) {
+      const late = await movedPages(headPages, basePages, addressNow, (p) => readScreen(p.page), log, observed, unconfirmed);
+      for (const e of registry) {
+        if (e.definition.input !== "pages") continue;
+        for (const [name, side, pages] of [["head", headResults, late], ["base", baseResults, observed]]) {
+          const r = side.get(e.definition.id);
+          if (r !== void 0) side.set(e.definition.id, resultWithoutMoved(r, e.definition.id, pages, name));
+        }
+      }
+      const compared = new Set(basePages.map(routeOf));
+      for (const p of headPages) {
+        if (observed.has(idOf(p.url)) || unconfirmed.has(p.url)) {
+          redirected.push({ url: `unit:${ROUTE_MOVED_UNIT}${pagePathOf(p.url)}`, success: false, failureReason: "other" });
+          continue;
+        }
+        if (landingDiffers(landingOf(addressNow(p), p.nav ?? p.url), landingOf(p.nav ?? p.url, p.nav ?? p.url)) !== null) redirected.push({ url: `unit:${compared.has(routeOf(p)) ? ROUTE_REDIRECTED_UNIT : ROUTE_MOVED_UNIT}${pagePathOf(p.url)}`, success: false, failureReason: "other" });
+      }
+    }
+  } finally {
+    await (headCleanup?.() ?? Promise.resolve());
+    await (baseCleanup?.() ?? Promise.resolve());
+    if (headBrowser !== null) await settleWithin(headBrowser.close());
+    if (baseBrowser !== null) await settleWithin(baseBrowser.close());
+  }
+  const doubts = new Set([...unconfirmed].map((u) => `unit:${ROUTE_MOVED_UNIT}${pagePathOf(u)}`));
+  const failedOf = (pages) => new Set(pages.filter((p) => !p.success).map((p) => `unit:${ROUTE_MOVED_UNIT}${pagePathOf(p.url)}`).filter((u) => doubts.has(u)));
+  const parts = registry.map((entry) => {
+    const def = entry.definition;
+    const head = headResults.get(def.id);
+    const baseResult = baseResults.get(def.id);
+    if (head === void 0 || base !== null && baseResult === void 0) {
+      return { kind: "scan-failed", failure: { reason: "crash" }, environment };
+    }
+    if ("skipReason" in head) return { kind: "skipped", skipReason: head.skipReason, environment };
+    if ("failure" in head) return { kind: "scan-failed", failure: head.failure, environment };
+    if (baseResult && "failure" in baseResult) return { kind: "scan-failed", failure: baseResult.failure, environment };
+    if (base === null && def.input === "pages" && (headPages.length !== headRoutes.length || headPages.some((page) => page.status === null || page.status < 200 || page.status >= 300 || new URL(page.finalUrl).origin !== new URL(page.url).origin) || head.pages.some((page) => !page.success))) {
+      return { kind: "scan-failed", failure: { reason: "input-unavailable" }, environment };
+    }
+    return {
+      kind: "completed",
+      headPages: def.input === "pages" ? [...head.pages, ...redirected.filter((u) => !failedOf(head.pages).has(u.url)), ...READS_HTML.has(def.id) ? cutHtml : []] : head.pages,
+      headFindings: head.findings,
+      ...def.id === "bundle" && sides.base && sides.mode === "in-job-merge-base" && head.inventory && baseResult && "inventory" in baseResult && baseResult.inventory ? { bundleReport: {
+        ...compareBundles(
+          baseResult.inventory,
+          head.inventory,
+          committedJson(sides.head.repoDir, sides.head.sha, "mergedelta.budgets.json")
+        ),
+        ...lockReport(sides.base, sides.head, baseResult.inventory, head.inventory)
+      } } : {},
+      ...base !== null && baseResult && !("skipReason" in baseResult) && (baseResult.pages.length > 0 || baseResult.findings.length > 0 || sides.mode === "in-job-merge-base") ? { base: { mode: sides.mode, sha: base.sha, deploymentVerified: sides.deploymentVerified, pages: baseResult.pages, findings: baseResult.findings } } : {},
+      environment: environment ?? { browser: { name: "chrome", version: "unknown" }, runnerImage: null }
+    };
+  });
+  return { parts, environment, unconfirmed: [...new Set([...unconfirmed].map((u) => pagePathOf(u)))] };
+}
+
+// ../engine-a11y/src/runner/runAxe.ts
+var import_node_url2 = require("node:url");
+var import_node_fs3 = require("node:fs");
+var import_meta3 = {};
+async function runAxeOnPage(page, url, viewport, opts = {}) {
+  const { timeout = 3e4, disabledRules = [], runOnly } = opts;
+  await page.setViewportSize({ width: viewport, height: 768 });
+  if (opts.skipNavigation !== true) {
+    await page.goto(url, { waitUntil: "networkidle", timeout });
+  }
+  const axePath = opts.axePath ?? await resolveAxePath();
+  await page.addScriptTag({ path: axePath });
+  await injectIntoSameOriginFrames(page, axePath);
+  const axeOptions = {
+    ...runOnly !== void 0 && runOnly.length > 0 ? { runOnly: { type: "tag", values: [...runOnly] } } : {},
+    rules: Object.fromEntries(disabledRules.map((id) => [id, { enabled: false }]))
+  };
+  const startMs = Date.now();
+  const axeRunner = (options) => {
+    const w = globalThis;
+    const doc = w.document;
+    const STABLE_ATTRS = ["name", "type", "role", "href", "src", "for", "aria-label", "alt", "title", "placeholder", "data-testid", "action", "value"];
+    const stableId = (id) => id !== "" && !/\d{3,}|[:«»]/.test(id) && id.length <= 60;
+    const stableClasses = (el) => [...el.classList ?? []].filter((c) => /^[A-Za-z][\w-]*$/.test(c) && !/\d/.test(c)).sort().slice(0, 2);
+    const clip = (v) => v.replace(/\s+/g, " ").trim().slice(0, 60);
+    const describe = (el, self) => {
+      const tag = String(el.localName ?? el.nodeName ?? "").toLowerCase();
+      const id = typeof el.id === "string" ? el.id : "";
+      if (stableId(id)) return { text: `${tag}#${id}`, anchored: true };
+      const role = el.getAttribute?.("role");
+      if (!self) return { text: typeof role === "string" && role !== "" ? `${tag}[role="${clip(role)}"]` : tag, anchored: false };
+      let attrs = "";
+      for (const a of STABLE_ATTRS) {
+        const v = el.getAttribute?.(a);
+        if (typeof v === "string" && v !== "") attrs += `[${a}="${clip(v)}"]`;
+      }
+      if (attrs !== "") return { text: tag + attrs, anchored: false };
+      const t = clip(String(el.textContent ?? ""));
+      if (t !== "") return { text: `${tag}{${t.slice(0, 30)}}`, anchored: false };
+      return { text: tag + stableClasses(el).map((c) => `.${c}`).join(""), anchored: false };
+    };
+    const resolveTarget = (target) => {
+      const parts = Array.isArray(target) ? target : [target];
+      let root = doc;
+      let el = null;
+      for (const part of parts) {
+        const sel = Array.isArray(part) ? part[part.length - 1] : part;
+        if (typeof sel !== "string") return null;
+        el = root?.querySelector?.(sel) ?? null;
+        if (el === null) return null;
+        root = el.shadowRoot ?? (/^i?frame$/i.test(String(el.localName)) ? el.contentDocument : null) ?? el;
+      }
+      return el;
+    };
+    const keyOf = (el) => {
+      const steps = [];
+      const me = describe(el, true);
+      steps.push(me.text);
+      let cur = el.parentElement ?? el.getRootNode?.()?.host ?? null;
+      let depth = 0;
+      while (!me.anchored && cur !== null && cur !== void 0 && depth < 3) {
+        const d = describe(cur, false);
+        if (d.text !== "body" && d.text !== "html") steps.unshift(d.text);
+        if (d.anchored) break;
+        cur = cur.parentElement ?? cur.getRootNode?.()?.host ?? null;
+        depth++;
+      }
+      return steps.join(" > ");
+    };
+    return new Promise((resolve2, reject) => {
+      w.axe.run(
+        doc,
+        options,
+        (err, results2) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+          for (const v of results2.violations) {
+            for (const n2 of v.nodes) {
+              try {
+                const el = resolveTarget(n2.target);
+                if (el !== null) n2.stableKey = keyOf(el);
+              } catch {
+              }
+            }
+          }
+          resolve2(results2);
+        }
+      );
+    });
+  };
+  const results = await page.evaluate(axeRunner, axeOptions);
+  const runDuration = Date.now() - startMs;
+  return {
+    url,
+    viewport,
+    violations: results.violations,
+    passes: results.passes,
+    incomplete: results.incomplete,
+    inapplicable: results.inapplicable,
+    runDuration
+  };
+}
+async function injectIntoSameOriginFrames(page, axePath) {
+  const hasFrames = await page.evaluate((() => globalThis.document.querySelector("iframe, frame") !== null)).catch(() => false);
+  if (hasFrames !== true) return;
+  let source;
+  try {
+    source = (0, import_node_fs3.readFileSync)(axePath, "utf-8");
+  } catch {
+    return;
+  }
+  const inject = (src) => {
+    let n2 = 0;
+    const walk = (doc) => {
+      for (const f of doc.querySelectorAll("iframe, frame")) {
+        let d = null;
+        try {
+          d = f.contentDocument;
+        } catch {
+          d = null;
+        }
+        if (d === null || d === void 0) continue;
+        if (!f.contentWindow.axe) {
+          const s = d.createElement("script");
+          s.textContent = src;
+          (d.head ?? d.documentElement).appendChild(s);
+          n2++;
+        }
+        walk(d);
+      }
+    };
+    walk(globalThis.document);
+    return n2;
+  };
+  await page.evaluate(inject, source).catch(() => 0);
+}
+async function resolveAxePath() {
+  const { createRequire: createRequire2 } = await import("module");
+  const metaUrl = import_meta3.url;
+  const base = typeof metaUrl === "string" && metaUrl.startsWith("file:") ? metaUrl : (0, import_node_url2.pathToFileURL)(process.argv[1] ?? process.cwd()).href;
+  const req = createRequire2(base);
+  try {
+    return req.resolve("axe-core/axe.min.js");
+  } catch {
+    return req.resolve("axe-core/axe.js");
+  }
+}
+
+// ../engine-a11y/src/rules.ts
+var A11Y_RUN_ONLY_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+var POSSIBLE_CONFIDENCE_RULES = /* @__PURE__ */ new Set([
+  "color-contrast",
+  "color-contrast-enhanced",
+  "link-in-text-block"
+]);
+var DEFAULT_CONFIDENCE = "likely";
+function confidenceFor2(ruleId) {
+  return POSSIBLE_CONFIDENCE_RULES.has(ruleId) ? "possible" : DEFAULT_CONFIDENCE;
+}
+var MERGE_DELTA_FIX = {
+  "image-alt": `Add an alt attribute describing the image's purpose, or alt="" if it is purely decorative.`,
+  "button-name": "Give the button accessible text: inner text, an aria-label, or a visually-hidden label.",
+  "link-name": "Give the link accessible text (inner text, aria-label, or an image alt inside it).",
+  "label": 'Associate a <label for="\u2026"> (or aria-label) with the input so its purpose is announced.',
+  "heading-order": "Use heading levels in order (h1 \u2192 h2 \u2192 h3) without skipping, so the outline stays navigable.",
+  "html-has-lang": `Add lang="en" (the page's language) to the <html> element.`,
+  "html-lang-valid": "Use a valid BCP-47 language code in the <html lang> attribute.",
+  "document-title": "Give the page a <title> that describes its content.",
+  "frame-title": "Give the iframe a title attribute describing its content.",
+  "color-contrast": "Raise the text/background contrast to at least 4.5:1 (3:1 for large text).",
+  "aria-required-attr": 'Add the ARIA attributes the role requires (e.g. aria-checked for role="checkbox").',
+  "aria-valid-attr": "Fix the misspelled ARIA attribute name.",
+  "aria-valid-attr-value": "Give the ARIA attribute one of its valid values.",
+  "aria-hidden-focus": "Remove aria-hidden from the focusable element, or make it unfocusable.",
+  "aria-input-field-name": "Give the ARIA input field an accessible name (aria-label or <label>).",
+  "aria-toggle-field-name": "Give the ARIA toggle (checkbox/switch) an accessible name.",
+  "bypass": "Add a skip link to the main content, or use landmark regions with headings.",
+  "duplicate-id": "Make the id unique \u2014 duplicate ids break label/ARIA references.",
+  "duplicate-id-active": "Make the id unique \u2014 duplicate ids break label/ARIA references.",
+  "duplicate-id-aria": "Make the id unique \u2014 duplicate ids break ARIA references.",
+  "list": "Use proper list markup (<ul>/<ol> with <li>) for list content.",
+  "definition-list": "Use <dl>/<dt>/<dd> for description lists.",
+  "listitem": "Place <li> elements inside a <ul> or <ol>.",
+  "meta-viewport": "Avoid user-scalable=no and maximum-scale in the viewport meta tag.",
+  "region": 'Wrap the content in a landmark region (header/nav/main/footer) or add role="region".',
+  "page-has-heading-one": "Give the page a top-level <h1> that names it.",
+  "landmark-one-main": "Wrap the primary content in a <main> element.",
+  "page-has-heading-one-idempotent": "Give the page a top-level <h1> that names it.",
+  "tabindex": "Remove the positive tabindex; let DOM order define focus order.",
+  "skip-link": "Make the skip link visible on focus and point it at the main content."
+};
+function fixFor(ruleId, axeHelp) {
+  return MERGE_DELTA_FIX[ruleId] ?? axeHelp;
+}
+var PINNED_RULES = [
+  "color-contrast",
+  "image-alt",
+  "button-name",
+  "link-name",
+  "label",
+  "heading-order",
+  "html-has-lang",
+  "html-lang-valid",
+  "document-title",
+  "frame-title",
+  "aria-required-attr",
+  "aria-valid-attr",
+  "aria-valid-attr-value",
+  "aria-hidden-body",
+  "aria-hidden-focus",
+  "aria-input-field-name",
+  "aria-toggle-field-name",
+  "bypass",
+  "duplicate-id-active",
+  "duplicate-id-aria",
+  "focus-trap",
+  "keyboard",
+  "skip-link",
+  "tabindex",
+  "duplicate-id"
+];
+var RULE_CONFIDENCE2 = {};
+for (const r of PINNED_RULES) RULE_CONFIDENCE2[r] = confidenceFor2(r);
+
+// ../engine-a11y/src/findings/mapViolations.ts
+var TAG_TO_CRITERION = {
+  wcag111: "1.1.1 Non-text Content",
+  wcag121: "1.2.1 Audio-only and Video-only",
+  wcag122: "1.2.2 Captions (Prerecorded)",
+  wcag123: "1.2.3 Audio Description or Media Alternative",
+  wcag124: "1.2.4 Captions (Live)",
+  wcag125: "1.2.5 Audio Description (Prerecorded)",
+  wcag131: "1.3.1 Info and Relationships",
+  wcag132: "1.3.2 Meaningful Sequence",
+  wcag133: "1.3.3 Sensory Characteristics",
+  wcag134: "1.3.4 Orientation",
+  wcag135: "1.3.5 Identify Input Purpose",
+  wcag141: "1.4.1 Use of Color",
+  wcag142: "1.4.2 Audio Control",
+  wcag143: "1.4.3 Contrast (Minimum)",
+  wcag144: "1.4.4 Resize Text",
+  wcag145: "1.4.5 Images of Text",
+  wcag1410: "1.4.10 Reflow",
+  wcag1411: "1.4.11 Non-text Contrast",
+  wcag1412: "1.4.12 Text Spacing",
+  wcag1413: "1.4.13 Content on Hover or Focus",
+  wcag212: "2.1.2 No Keyboard Trap",
+  wcag214: "2.1.4 Character Key Shortcuts",
+  wcag211: "2.1.1 Keyboard",
+  wcag221: "2.2.1 Timing Adjustable",
+  wcag222: "2.2.2 Pause, Stop, Hide",
+  wcag231: "2.3.1 Three Flashes or Below Threshold",
+  wcag241: "2.4.1 Bypass Blocks",
+  wcag242: "2.4.2 Page Titled",
+  wcag243: "2.4.3 Focus Order",
+  wcag244: "2.4.4 Link Purpose (In Context)",
+  wcag245: "2.4.5 Multiple Ways",
+  wcag246: "2.4.6 Headings and Labels",
+  wcag247: "2.4.7 Focus Visible",
+  wcag2411: "2.4.11 Focus Appearance",
+  wcag251: "2.5.1 Pointer Gestures",
+  wcag252: "2.5.2 Pointer Cancellation",
+  wcag253: "2.5.3 Label in Name",
+  wcag254: "2.5.4 Motion Actuation",
+  wcag311: "3.1.1 Language of Page",
+  wcag312: "3.1.2 Language of Parts",
+  wcag321: "3.2.1 On Focus",
+  wcag322: "3.2.2 On Input",
+  wcag323: "3.2.3 Consistent Navigation",
+  wcag324: "3.2.4 Consistent Identification",
+  wcag326: "3.2.6 Consistent Help",
+  wcag331: "3.3.1 Error Identification",
+  wcag332: "3.3.2 Labels or Instructions",
+  wcag333: "3.3.3 Error Suggestion",
+  wcag334: "3.3.4 Error Prevention (Legal, Financial, Data)",
+  wcag337: "3.3.7 Redundant Entry",
+  wcag338: "3.3.8 Accessible Authentication (Minimum)",
+  wcag411: "4.1.1 Parsing",
+  wcag412: "4.1.2 Name, Role, Value",
+  wcag413: "4.1.3 Status Messages"
+};
+var RULE_EFFORT = {
+  "color-contrast": "medium",
+  "image-alt": "low",
+  "button-name": "low",
+  "link-name": "low",
+  "label": "low",
+  "heading-order": "low",
+  "html-has-lang": "low",
+  "html-lang-valid": "low",
+  "document-title": "low",
+  "frame-title": "low",
+  "aria-required-attr": "low",
+  "aria-valid-attr": "low",
+  "aria-valid-attr-value": "low",
+  "aria-hidden-body": "low",
+  "aria-hidden-focus": "medium",
+  "aria-input-field-name": "low",
+  "aria-toggle-field-name": "low",
+  "bypass": "medium",
+  "duplicate-id-active": "low",
+  "duplicate-id-aria": "low",
+  "focus-trap": "high",
+  "keyboard": "high",
+  "skip-link": "medium",
+  "tabindex": "medium"
+};
+function effortFor(ruleId) {
+  return RULE_EFFORT[ruleId] ?? "medium";
+}
+function wcagVersionFor(tags) {
+  if (tags.some((t) => t.startsWith("wcag22"))) return "2.2";
+  if (tags.some((t) => t.startsWith("wcag21"))) return "2.1";
+  if (tags.some((t) => t.startsWith("wcag2"))) return "2.0";
+  return void 0;
+}
+function wcagCriterionFor(tags) {
+  for (const tag of tags) {
+    const criterion = TAG_TO_CRITERION[tag];
+    if (criterion) return criterion;
+  }
+  return void 0;
+}
+function wcagLabelFor(violation) {
+  const criterion = wcagCriterionFor(violation.tags);
+  if (!criterion) return void 0;
+  const version = wcagVersionFor(violation.tags) ?? "2.1";
+  return `WCAG ${version} \xB7 ${criterion}`;
+}
+function selectorText(part) {
+  return Array.isArray(part) ? part.map(selectorText).join(" >>> ") : String(part);
+}
+function primarySelectorOf(violation) {
+  const first = violation.nodes[0];
+  if (!first) return "";
+  const candidates = (Array.isArray(first.target) ? first.target : [first.target]).map(selectorText);
+  const withoutNth = candidates.find((c) => !c.includes(":nth-child") && !c.includes(":nth-of-type"));
+  return withoutNth ?? candidates[0] ?? "";
+}
+function wcagLevelFor(tags) {
+  if (tags.includes("wcag2a") || tags.includes("wcag21a") || tags.includes("wcag22a")) return "A";
+  if (tags.includes("wcag2aa") || tags.includes("wcag21aa") || tags.includes("wcag22aa")) return "AA";
+  if (tags.includes("wcag2aaa") || tags.includes("wcag21aaa") || tags.includes("wcag22aaa")) return "AAA";
+  return void 0;
+}
+function impactToKind(impact) {
+  return impact === "critical" || impact === "serious" ? "cause" : "symptom";
+}
+function buildFix(violation) {
+  const firstNode = violation.nodes[0];
+  const summary2 = firstNode?.failureSummary ?? "";
+  const lines = summary2.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("Fix any") && !l.startsWith("Fix all"));
+  if (lines.length > 0) {
+    return lines[0];
+  }
+  return violation.help;
+}
+function mapViolation(violation, pageUrl, viewport) {
+  const impact = violation.impact ?? "minor";
+  const selectors = violation.nodes.map((n2) => {
+    const target = (Array.isArray(n2.target) ? n2.target : [n2.target]).map(selectorText);
+    const withoutNth = target.find((c) => !c.includes(":nth-child") && !c.includes(":nth-of-type"));
+    return withoutNth ?? target.join(" > ");
+  });
+  return {
+    ruleId: violation.id,
+    message: violation.description,
+    // Item 3: MergeDelta's own guidance first; axe's help text is the fallback
+    fix: fixFor(violation.id, buildFix(violation)),
+    impact,
+    kind: impactToKind(impact),
+    wcagCriterion: wcagCriterionFor(violation.tags),
+    wcagLabel: wcagLabelFor(violation),
+    wcagLevel: wcagLevelFor(violation.tags),
+    pageUrl,
+    viewport,
+    affectedCount: violation.nodes.length,
+    affectedSelectors: selectors,
+    primarySelector: primarySelectorOf(violation),
+    // Item 3: capped HTML snippet + axe's first failureSummary line, per node
+    snippets: violation.nodes.slice(0, 5).map((n2) => (n2.html ?? "").slice(0, 300)),
+    failureSummary: violation.nodes[0]?.failureSummary?.split("\n").find((l) => l.trim().length > 0),
+    helpUrl: violation.helpUrl,
+    effort: effortFor(violation.id)
+  };
+}
+var MAX_ELEMENTS_PER_RULE = 50;
+var MORE_ELEMENTS = `(more than ${MAX_ELEMENTS_PER_RULE} elements)`;
+function mapViolationPerElement(violation, pageUrl, viewport) {
+  const seen = /* @__PURE__ */ new Map();
+  const out = [];
+  const nodes = violation.nodes;
+  for (const n2 of nodes.slice(0, MAX_ELEMENTS_PER_RULE)) {
+    const one = mapViolation({ ...violation, nodes: [n2] }, pageUrl, viewport);
+    const raw = (n2.stableKey ?? one.primarySelector ?? "").slice(0, 110);
+    const k = seen.get(raw) ?? 0;
+    seen.set(raw, k + 1);
+    out.push({ ...one, primarySelector: k === 0 ? raw : `${raw}~${k + 1}` });
+  }
+  if (nodes.length > MAX_ELEMENTS_PER_RULE) {
+    const rest = nodes.slice(MAX_ELEMENTS_PER_RULE);
+    const over = mapViolation({ ...violation, nodes: rest }, pageUrl, viewport);
+    out.push({
+      ...over,
+      primarySelector: MORE_ELEMENTS,
+      message: `${violation.description} (${rest.length} more elements on this page)`
+    });
+  }
+  return out;
+}
+function mapViolationsPerElement(result) {
+  return result.violations.flatMap((v) => mapViolationPerElement(v, result.url, result.viewport));
+}
+
+// ../engine-a11y/src/adapter.ts
+var A11Y_ENGINE = "a11y";
+var IMPACT_RANK = { critical: 0, serious: 1, moderate: 2, minor: 3 };
+function mergeKey(n2) {
+  return `${n2.ruleId}::${n2.pageUrl}::${n2.primarySelector ?? n2.affectedSelectors[0] ?? ""}`;
+}
+function evidenceFor2(n2, viewports) {
+  const ev = [];
+  for (const sel of n2.affectedSelectors.slice(0, 5)) {
+    ev.push({ kind: "element", label: "Selector", selector: sel });
+  }
+  ev.push({ kind: "text", label: "Affected elements", value: n2.affectedCount, unit: "count" });
+  if (n2.wcagLabel) {
+    ev.push({ kind: "text", label: "WCAG criterion", value: n2.wcagLabel });
+  } else if (n2.wcagCriterion) {
+    ev.push({ kind: "text", label: "WCAG criterion", value: n2.wcagCriterion });
+  }
+  const snippet2 = n2.snippets?.[0];
+  if (snippet2 && snippet2.length > 0) ev.push({ kind: "text", label: "HTML", value: snippet2 });
+  if (n2.failureSummary) ev.push({ kind: "text", label: "axe summary", value: n2.failureSummary });
+  if (viewports.length > 0) {
+    ev.push({ kind: "text", label: "Viewports", value: [...new Set(viewports)].sort((a, b) => a - b).join(", ") });
+  }
+  if (ev.length === 0) ev.push({ kind: "text", label: "Rule", value: n2.ruleId });
+  return ev;
+}
+function toFinding2(n2, ctx) {
+  const evidence = evidenceFor2(n2, [n2.viewport]);
+  if (evidence.length === 0) return null;
+  const subject = (n2.primarySelector ?? n2.affectedSelectors[0] ?? "").slice(0, 120);
+  const pageUrl = n2.pageUrl || ctx.pageUrl || null;
+  const fingerprint = fingerprintFinding(A11Y_ENGINE, {
+    ruleId: n2.ruleId,
+    pageUrl: pageUrl ?? void 0,
+    primarySelector: subject
+  });
+  const helpUrl = n2.helpUrl && n2.helpUrl.startsWith("https:") ? n2.helpUrl : void 0;
+  const explanation = n2.wcagCriterion ? `${n2.message} Violates WCAG ${n2.wcagLevel ?? ""} criterion ${n2.wcagCriterion}.` : n2.message;
+  return {
+    id: `${n2.ruleId}:${subject}`,
+    engine: A11Y_ENGINE,
+    ruleId: n2.ruleId,
+    fingerprint,
+    pageUrl: pageUrl === null ? null : normaliseUrl(pageUrl),
+    severity: mapSeverity(A11Y_ENGINE, n2.ruleId, n2.impact),
+    nativeSeverity: n2.impact,
+    confidence: confidenceFor2(n2.ruleId),
+    kind: n2.kind,
+    metric: null,
+    title: n2.message,
+    explanation,
+    evidence,
+    ...n2.fix ? { fix: n2.fix } : {},
+    lessons: [],
+    ...helpUrl ? { helpUrl } : {},
+    effort: n2.effort,
+    ...n2.impactPct !== void 0 ? { impactPct: n2.impactPct } : {}
+  };
+}
+function toFindings2(natives, ctx) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const n2 of natives) {
+    const k = mergeKey(n2);
+    groups.set(k, [...groups.get(k) ?? [], n2]);
+  }
+  const out = [];
+  for (const group of groups.values()) {
+    const sorted = [...group].sort((a, b) => IMPACT_RANK[a.impact] - IMPACT_RANK[b.impact] || a.viewport - b.viewport);
+    const best = sorted[0];
+    const viewports = group.map((g) => g.viewport);
+    const f = toFinding2(best, ctx);
+    if (!f) continue;
+    if (group.length > 1) {
+      const vs = [...new Set(viewports)].sort((a, b) => a - b);
+      const merged = [
+        ...f.evidence.filter((e) => e.label !== "Viewports"),
+        { kind: "text", label: "Viewports", value: `Seen at ${vs.map((v) => `${v} px`).join(" and ")}` }
+      ];
+      out.push({ ...f, evidence: merged });
+    } else {
+      const vs = [...new Set(viewports)].sort((a, b) => a - b);
+      const single = [
+        ...f.evidence.filter((e) => e.label !== "Viewports"),
+        { kind: "text", label: "Viewports", value: `${vs[0] ?? 0} px only` }
+      ];
+      out.push({ ...f, evidence: single });
+    }
+  }
+  return out;
+}
+
+// src/engines/a11y.ts
+var A11Y_ENGINE_VERSION = "0.2.0";
+var A11Y_VIEWPORTS = [1280, 375];
+function pageAdapterOf(p) {
+  return {
+    evaluate: (fn, arg) => p.evaluate(fn, arg),
+    addScriptTag: (opts) => p.addScriptTag(opts),
+    setViewportSize: (size) => p.setViewportSize(size),
+    // never called under skipNavigation; the contract forbids engines from navigating anyway
+    goto: async () => {
+      throw new Error("The a11y engine must not navigate the shared page (engine contract).");
+    },
+    close: async () => {
+      throw new Error("The a11y engine must not close the shared page (engine contract).");
+    }
+  };
+}
+async function scanLoadedPageNative(page, viewport, deps) {
+  const result = await runAxeOnPage(pageAdapterOf(page.page), page.url, viewport, {
+    skipNavigation: true,
+    axePath: deps.axePath,
+    runOnly: [...deps.runOnlyTags ?? A11Y_RUN_ONLY_TAGS]
+  });
+  return mapViolationsPerElement(result);
+}
+async function scanLoadedPage2(page, deps) {
+  const viewports = deps.viewports ?? A11Y_VIEWPORTS;
+  const natives = [];
+  const viewportsRun = [];
+  for (const viewport of viewports) {
+    natives.push(...await scanLoadedPageNative(page, viewport, deps));
+    viewportsRun.push(viewport);
+  }
+  const findings = toFindings2(natives, { engineVersion: A11Y_ENGINE_VERSION, pageUrl: page.url });
+  const cutShort = [...new Set(natives.filter((n2) => n2.primarySelector === MORE_ELEMENTS).map((n2) => n2.ruleId))].sort();
+  return { findings, viewportsRun, cutShort };
+}
+function a11yEngine(deps) {
+  return {
+    id: "a11y",
+    version: A11Y_ENGINE_VERSION,
+    input: "pages",
+    timeoutMs: 18e4,
+    mutatesPage: true,
+    // injects axe and resizes the viewport (addendum A4)
+    async scan(ctx) {
+      const pages = [];
+      const findings = [];
+      const partial = [];
+      for (const page of ctx.pages) {
+        if (ctx.signal.aborted) break;
+        let ok = true;
+        try {
+          const r = await scanLoadedPage2(page, deps);
+          findings.push(...r.findings);
+          partial.push(...r.cutShort.map((rule) => ({ url: `unit:${RULE_PARTIAL_UNIT}${rule}:${pagePathOf(page.url)}`, success: false, failureReason: "other" })));
+        } catch (e) {
+          ctx.log(`a11y: ${page.url} failed: ${e instanceof Error ? e.message : String(e)}`);
+          ok = false;
+        }
+        pages.push({ url: page.url, success: ok, ...ok ? {} : { failureReason: "crash" } });
+      }
+      for (const failed of ctx.failedPages) pages.push({ ...failed });
+      pages.push(...partial);
       return { pages, findings };
     }
   };
@@ -31809,12 +32037,14 @@ function walkOutput(dir) {
   const entries = [];
   let capped = false;
   let cappedCount = 0;
+  let unreadable = false;
   let totalBytes = 0;
   const walk = (current) => {
     let names;
     try {
       names = (0, import_node_fs4.readdirSync)(current);
     } catch {
+      unreadable = true;
       return;
     }
     names.sort();
@@ -31844,7 +32074,7 @@ function walkOutput(dir) {
     }
   };
   walk(dir);
-  return { entries, capped, cappedCount };
+  return { entries, capped, cappedCount, unreadable };
 }
 function measured(e, manifest, rawBytes, gzipBytes, brotliBytes) {
   const base = e.path.split("/").pop() ?? e.path;
@@ -31862,7 +32092,29 @@ function measured(e, manifest, rawBytes, gzipBytes, brotliBytes) {
     isEntry: (manifest?.initialFiles.has(e.path) ?? false) || (manifest?.initialFiles.has(base) ?? false)
   };
 }
-function summarise(files, mapFiles, capped, cappedCount, manifest) {
+function missesFiles(dir, files, manifest) {
+  const names = new Set(files.map((f) => f.path.split("/").pop()));
+  const wanted = [...manifest?.fileToSource.keys() ?? []];
+  let pages;
+  try {
+    pages = (0, import_node_fs4.readdirSync)(dir).filter((n2) => /\.html?$/i.test(n2)).sort().slice(0, 50);
+  } catch {
+    return true;
+  }
+  for (const page of pages) {
+    let html;
+    try {
+      const full = (0, import_node_path4.join)(dir, page), st = (0, import_node_fs4.lstatSync)(full);
+      if (!st.isFile() || st.size > 2e6) continue;
+      html = (0, import_node_fs4.readFileSync)(full, "utf-8");
+    } catch {
+      return true;
+    }
+    for (const m of html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)\s*=\s*["']?([^"'\s>]+)/gi)) if (!/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(m[1])) wanted.push(m[1]);
+  }
+  return wanted.map((w) => w.split(/[?#]/)[0].split("/").pop()).some((n2) => /\.(?:js|mjs|cjs|css)$/.test(n2) && stripHash(n2) !== n2 && !names.has(n2));
+}
+function summarise(files, mapFiles, capped, cappedCount, manifest, dir, unreadable) {
   const js = files.filter((f) => f.kind === "js");
   const css = files.filter((f) => f.kind === "css");
   const initial = js.filter((f) => f.isEntry);
@@ -31875,13 +32127,15 @@ function summarise(files, mapFiles, capped, cappedCount, manifest) {
     initialJsGzip: initial.reduce((s, f) => s + f.gzipBytes, 0),
     capped,
     cappedCount,
+    incomplete: js.length === 0 ? "no-scripts" : unreadable ? "unreadable" : missesFiles(dir, files, manifest) ? "missing-files" : null,
     hasManifest: manifest !== null
   };
 }
 var BROTLI_PARAMS = { params: { [import_node_zlib.constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } };
 async function measureOutputAsync(dir, signal) {
   const manifest = readManifest(dir);
-  const { entries, capped, cappedCount } = walkOutput(dir);
+  const { entries, capped, cappedCount, unreadable } = walkOutput(dir);
+  let failed = unreadable;
   const files = [];
   const mapFiles = [];
   for (const e of entries) {
@@ -31890,6 +32144,7 @@ async function measureOutputAsync(dir, signal) {
     try {
       raw = (0, import_node_fs4.readFileSync)(e.full);
     } catch {
+      failed = true;
       continue;
     }
     if (e.kind === "map") {
@@ -31899,7 +32154,7 @@ async function measureOutputAsync(dir, signal) {
     const [gz, br] = await Promise.all([gzipAsync(raw, { level: 9 }), brotliAsync(raw, BROTLI_PARAMS)]);
     files.push(measured(e, manifest, raw.length, gz.length, br.length));
   }
-  return summarise(files, mapFiles, capped, cappedCount, manifest);
+  return summarise(files, mapFiles, capped, cappedCount, manifest, dir, failed);
 }
 function readManifest(dir) {
   for (const candidate of [".vite/manifest.json", "manifest.json"]) {
@@ -32197,7 +32452,8 @@ function bundleEngine() {
       const natives = bandChecks(m, (path) => readOutputFile(output, path));
       const findings = toFindings5(natives, { engineVersion: BUNDLE_ENGINE_VERSION });
       ctx.log(`bundle: ${m.files.length} files measured, ${findings.length} findings (manifest: ${m.hasManifest})`);
-      return { pages: [], findings, inventory: inventory(m, output, ctx.side.repoDir ? await (0, import_promises.realpath)(ctx.side.repoDir) : output) };
+      if (m.incomplete !== null) ctx.log(`bundle: the build output is not complete (${m.incomplete}): nothing is confirmed as fixed`);
+      return { pages: m.capped || m.incomplete !== null ? [{ url: `unit:${RULE_PARTIAL_UNIT}*:*`, success: false, failureReason: "other" }] : [], findings, inventory: inventory(m, output, ctx.side.repoDir ? await (0, import_promises.realpath)(ctx.side.repoDir) : output) };
     }
   };
 }
@@ -35397,7 +35653,7 @@ function discoverLocales(repoDir) {
   const invalid = [];
   let capped = null;
   const localeFiles = {};
-  const empty = { dirRel: "", layout: "flat", files: [], invalid, localeFiles, capped: null, sourceLocale: null };
+  const empty = { dirRel: "", layout: "flat", files: [], invalid, localeFiles, capped: null, sourceLocale: null, unread: [] };
   const candidates = [];
   const walk = (dir, depth) => {
     if (depth > 4) return;
@@ -35485,38 +35741,38 @@ function discoverLocales(repoDir) {
   );
   const chosen = candidates[0];
   let filesToRead = chosen.localeFiles;
+  const localeOf = (abs) => chosen.layout === "namespaced" ? (0, import_node_path6.basename)(dirnameOf(abs)) : (0, import_node_path6.basename)(abs, (0, import_node_path6.extname)(abs).toLowerCase());
+  const unread = /* @__PURE__ */ new Set();
   if (filesToRead.length > DISCOVERY_CAPS.maxFiles) {
     capped = capFinding(`more than ${DISCOVERY_CAPS.maxFiles} locale files (${filesToRead.length}); only the first ${DISCOVERY_CAPS.maxFiles} were read`);
+    for (const f of filesToRead.slice(DISCOVERY_CAPS.maxFiles)) unread.add(localeOf(f));
     filesToRead = filesToRead.slice(0, DISCOVERY_CAPS.maxFiles);
   }
   const files = [];
   let totalKeys = 0;
-  for (const abs of filesToRead) {
+  for (const [i, abs] of filesToRead.entries()) {
     const ext = (0, import_node_path6.extname)(abs).toLowerCase();
-    let locale;
-    let nsPrefix = "";
-    if (chosen.layout === "namespaced") {
-      locale = (0, import_node_path6.basename)(dirnameOf(abs));
-      nsPrefix = (0, import_node_path6.basename)(abs, ext);
-    } else {
-      locale = (0, import_node_path6.basename)(abs, ext);
-    }
+    const locale = localeOf(abs);
+    const nsPrefix = chosen.layout === "namespaced" ? (0, import_node_path6.basename)(abs, ext) : "";
     const relPath = (0, import_node_path6.relative)(repoDir, abs).split("\\").join("/");
     localeFiles[locale] = relPath;
     let st;
     try {
       st = (0, import_node_fs5.statSync)(abs);
     } catch {
+      unread.add(locale);
       continue;
     }
     if (st.size > DISCOVERY_CAPS.maxFileBytes) {
       if (!capped) capped = capFinding(`${relPath} exceeds ${DISCOVERY_CAPS.maxFileBytes} bytes and was not read`);
+      unread.add(locale);
       continue;
     }
     let text;
     try {
       text = (0, import_node_fs5.readFileSync)(abs, "utf-8");
     } catch {
+      unread.add(locale);
       continue;
     }
     const parsed = parseLocaleText(text, ext);
@@ -35530,11 +35786,12 @@ function discoverLocales(repoDir) {
     totalKeys += keys.size;
     if (totalKeys > DISCOVERY_CAPS.maxKeys) {
       if (!capped) capped = capFinding(`more than ${DISCOVERY_CAPS.maxKeys} keys across locale files; the scan stopped at ${relPath}`);
+      for (const f of filesToRead.slice(i)) unread.add(localeOf(f));
       break;
     }
     files.push({ locale, relPath, keys, duplicateKeys });
   }
-  if (files.length < 2) return { ...empty, invalid, capped, localeFiles };
+  if (files.length < 2) return { ...empty, invalid, capped, localeFiles, unread: [...unread].sort() };
   const byLocale = /* @__PURE__ */ new Map();
   for (const f of files) {
     if (!byLocale.has(f.locale)) byLocale.set(f.locale, []);
@@ -35555,7 +35812,7 @@ function discoverLocales(repoDir) {
     }
     sourceLocale = best;
   }
-  return { dirRel: chosen.rel, layout: chosen.layout, files, invalid, localeFiles, capped, sourceLocale };
+  return { dirRel: chosen.rel, layout: chosen.layout, files, invalid, localeFiles, capped, sourceLocale, unread: [...unread].sort() };
 }
 function dirnameOf(p) {
   const idx = p.lastIndexOf("/");
@@ -36029,7 +36286,7 @@ function scanRepo(repoDir) {
   const findings = [...discovered.invalid];
   if (discovered.capped) findings.push(discovered.capped);
   if (discovered.sourceLocale === null || discovered.files.length < 2) {
-    return { findings, localeFiles: discovered.localeFiles, dirRel: discovered.dirRel, sourceLocale: null };
+    return { findings, localeFiles: discovered.localeFiles, dirRel: discovered.dirRel, sourceLocale: null, unread: discovered.unread };
   }
   const byLocale = /* @__PURE__ */ new Map();
   for (const f of discovered.files) {
@@ -36057,7 +36314,8 @@ function scanRepo(repoDir) {
     findings: findings.filter((f) => !OFF_RULES.has(f.checkId)).map(stripValues),
     localeFiles,
     dirRel: discovered.dirRel,
-    sourceLocale: discovered.sourceLocale
+    sourceLocale: discovered.sourceLocale,
+    unread: discovered.unread
   };
 }
 
@@ -36146,16 +36404,18 @@ function toFindings6(natives, ctx) {
 // src/engines/i18n.ts
 var I18N_ENGINE_VERSION = "0.2.0";
 function localeScanUnits(r) {
-  const locales = Object.keys(r.localeFiles).sort();
+  const locales = [.../* @__PURE__ */ new Set([...Object.keys(r.localeFiles), ...r.unread])].sort();
   if (locales.length === 0) return [];
-  const broken = new Set(r.findings.filter((f) => f.checkId === "invalid-locale-file").map((f) => f.targetLocale));
+  const broken = /* @__PURE__ */ new Set([...r.unread, ...r.findings.filter((f) => f.checkId === "invalid-locale-file").map((f) => f.targetLocale)]);
   const intendedSource = locales.includes("en") ? "en" : r.sourceLocale;
   const sourceBroken = intendedSource !== null && broken.has(intendedSource);
-  return locales.map((l) => ({
+  const units = locales.map((l) => ({
     url: `unit:locale:${l}`,
     success: !(sourceBroken || broken.has(l)),
     ...sourceBroken || broken.has(l) ? { failureReason: "other" } : {}
   }));
+  if (r.sourceLocale !== null) units.push({ url: `unit:${LOCALE_SOURCE_UNIT}${r.dirRel}/${r.sourceLocale}`, success: true });
+  return units;
 }
 function i18nEngine() {
   return {
@@ -36471,6 +36731,7 @@ ${reason}
   const { baseUrl, prUrl } = strict;
   const measurements = [];
   const headPages = [];
+  const routeUnits = [];
   const basePages = [];
   const oneSided = [];
   const headFindings = [];
@@ -36519,6 +36780,11 @@ ${inj.url}`, inj);
     const headAbsent = headCollected.runs.length === 0 && baseCollected.runs.length > 0 ? absentStatusOf(headRuns, prPageUrl, config.runs) : null;
     headPages.push({ url: prPageUrl, success: headCollected.runs.length > 0, ...headAbsent !== null ? { httpStatus: headAbsent } : {} });
     basePages.push({ url: basePageUrl, success: baseCollected.runs.length > 0, ...baseAbsent !== null ? { httpStatus: baseAbsent } : {} });
+    const unit = routeUnitOf(landingsOf(validLhrs(baseRuns, baseCollected.failed), basePageUrl), landingsOf(validLhrs(headRuns, headCollected.failed), prPageUrl), prPageUrl);
+    if (unit !== null) {
+      routeUnits.push({ url: `unit:${unit}${pagePathOf(prPageUrl)}`, success: false, failureReason: "other" });
+      if (unit === ROUTE_MOVED_UNIT) deps.log(`${new URL(prPageUrl).pathname}: measured another screen on the PR than on the base; an earlier finding on it can't be confirmed as fixed.`);
+    }
     if (!versionsMatch && baseRuns.length > 0 && headRuns.length > 0) {
       if (baseMajor !== null && headMajor !== null) {
         deps.log(`Lighthouse major versions differ (base ${baseRuns[0].lighthouseVersion}, head ${headRuns[0].lighthouseVersion}): engine part scan-failed.`);
@@ -36573,6 +36839,7 @@ ${inj.url}`, inj);
       prObs: medianObservations(headCollected.runs, page.pageGroup)
     });
   }
+  headPages.push(...routeUnits);
   const anyPageNotCompared = analyses.some((a) => a.analysis === null) || analyses.length === 0;
   if (!anyPageNotCompared) {
     for (const a of analyses) {
@@ -36637,7 +36904,7 @@ ${inj.url}`, inj);
         engineVersion: ctx.engineVersion,
         status: anyPageNotCompared ? "scan-failed" : "completed",
         ...lighthouseVersionMismatch ? { failure: { reason: "browser-mismatch" } } : {},
-        headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: p.httpStatus !== void 0 ? "http-error" : "navigation" } })),
+        headPages: headPages.map((p) => ({ ...p, ...p.success ? {} : { failureReason: p.failureReason ?? (p.httpStatus !== void 0 ? "http-error" : "navigation") } })),
         headFindings,
         base: {
           mode: strictMode ? "strict-paired" : "production-paired",
@@ -36685,7 +36952,12 @@ ${inj.url}`, inj);
         baseOrigin: strict.baseUrl,
         deploymentVerified
       });
-      const { parts } = await runEngines(registry, sides, config.engines, deps.enginesDeps, routePaths);
+      const { parts, unconfirmed } = await runEngines(registry, sides, config.engines, deps.enginesDeps, routePaths);
+      const perf = artifact.engines[0];
+      if (perf?.engine === "performance" && perf.status === "completed") for (const path of unconfirmed) {
+        const url = `unit:${ROUTE_MOVED_UNIT}${path}`;
+        if (!perf.headPages.some((p) => p.url === url)) perf.headPages.push({ url, success: false, failureReason: "other" });
+      }
       if (strictMode && headTree && sides.head.buildOutputDir && strict.baseSha) {
         sourceHints(headFindings, headTree, sides.head.buildOutputDir, strict.baseSha, ctx.headSha);
       }
@@ -36815,6 +37087,17 @@ function lcpBreakdownOfRun(report) {
 }
 var pretty = (value) => `${JSON.stringify(value, null, 2)}
 `;
+var landingsOf = (lhrs, requested) => lhrs.map((l) => {
+  const r = l;
+  return landingOf(String(r.finalDisplayedUrl ?? r.finalUrl ?? ""), requested);
+});
+function routeUnitOf(base, head, requested) {
+  if (head.length === 0) return null;
+  const all = [...base, ...head], self = landingOf(requested, requested);
+  const elsewhere = all.some((l) => landingDiffers(l, self) !== null);
+  if (!elsewhere) return null;
+  return base.length === 0 || all.some((l) => landingDiffers(l, all[0]) !== null) ? ROUTE_MOVED_UNIT : ROUTE_REDIRECTED_UNIT;
+}
 function runValues(report, expectedUrl) {
   const v = readRun(report, expectedUrl);
   const reason = v.valid ? void 0 : v.invalidReason;

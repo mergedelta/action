@@ -24854,6 +24854,37 @@ function isMoreSevere(head, base) {
   return severityRank(head) > severityRank(base);
 }
 
+// ../core/src/scanUnits.ts
+var CROSS_PAGE_UNITS = {
+  "seo:cross-page": { engine: "seo", rules: ["duplicate-title", "duplicate-meta-description"] }
+};
+var CROSS_PAGE_RULES = new Set(Object.values(CROSS_PAGE_UNITS).flatMap((u) => u.rules.map((rule) => `${u.engine}\0${rule}`)));
+var ROUTE_MOVED_UNIT = "route-moved:";
+var ROUTE_REDIRECTED_UNIT = "route-redirected:";
+function screenDoubted(engine, headPages, f) {
+  const prefix = `unit:${ROUTE_MOVED_UNIT}`;
+  const moved = headPages.filter((p) => !p.success && p.url.startsWith(prefix));
+  if (moved.length === 0) return false;
+  if (CROSS_PAGE_RULES.has(`${engine}\0${f.ruleId}`)) return true;
+  return f.pageUrl !== null && moved.some((p) => pageKey(`http://page${p.url.slice(prefix.length)}`) === pageKey(f.pageUrl));
+}
+var RULE_PARTIAL_UNIT = "rule-partial:";
+var LOCALE_SOURCE_UNIT = "locale-source:";
+function notLookedAt(headPages, basePages, f) {
+  const prefix = `unit:${RULE_PARTIAL_UNIT}`, page = f.pageUrl === null ? null : pageKey(f.pageUrl);
+  for (const p of headPages) {
+    if (p.success || !p.url.startsWith(prefix)) continue;
+    const [, rule, where] = /^([^:]*):([\s\S]*)$/.exec(p.url.slice(prefix.length)) ?? [];
+    if ((rule === "*" || rule === f.ruleId) && (where === "*" || where !== void 0 && page !== null && pageKey(`http://page${where}`) === page)) return true;
+  }
+  if (f.scanUnit === void 0 || !f.scanUnit.startsWith("locale:")) return false;
+  const has = (pages) => pages.some((p) => p.url === `unit:${f.scanUnit}`);
+  if (has(basePages) && !has(headPages)) return true;
+  const source = (pages) => pages.find((p) => p.url.startsWith(`unit:${LOCALE_SOURCE_UNIT}`))?.url;
+  const [was, is] = [source(basePages), source(headPages)];
+  return was !== void 0 && is !== void 0 && was !== is;
+}
+
 // ../core/src/diff.ts
 var ABSENT_STATUSES = /* @__PURE__ */ new Set([404, 410]);
 function addedPages(basePages, headPages) {
@@ -24912,7 +24943,7 @@ function diffFindings(input) {
   }
   for (const [fp, base] of baselineByFp) {
     if (headByFp.has(fp)) continue;
-    if (pageWasScanned(base.pageUrl, headScan, input.headPages.length, base.scanUnit)) {
+    if (pageWasScanned(base.pageUrl, headScan, input.headPages.length, base.scanUnit) && !screenDoubted(input.engine, input.headPages, base) && !notLookedAt(input.headPages, input.basePages, base)) {
       resolvedFindings.push({ fingerprint: fp, classification: "resolved", finding: base });
     } else {
       falseResolvedFindings.push({ fingerprint: fp, classification: "false-resolved", finding: base });
@@ -24980,6 +25011,11 @@ function toClassified(d) {
 
 // ../core/src/run.ts
 var SIZE_UNAVAILABLE_REASON = "regression size unavailable";
+function unconfirmedOnly(r, c) {
+  const u = c.finding.pageUrl, unit = c.finding.scanUnit;
+  if (unit !== void 0 && r.headPages.some((p) => !p.success && p.url === `unit:${unit}`)) return false;
+  return (screenDoubted(r.engine, r.headPages, c.finding) || notLookedAt(r.headPages, r.basePages, c.finding)) && (u === null || r.headPages.some((p) => p.success && !p.url.startsWith("unit:") && pageKey(p.url) === pageKey(u)));
+}
 function pagePathOf(url) {
   if (url === null || url === void 0) return "";
   try {
@@ -25061,7 +25097,7 @@ function engineOutcome(r) {
     reasons.push(possibleReasonFor(needsReview));
   }
   if (needsReview.some((n) => n.sizeUnavailable)) reasons.push(SIZE_UNAVAILABLE_REASON);
-  if (r.findings.some((c) => c.classification === "false-resolved" || c.classification === "not-comparable")) {
+  if (r.findings.some((c) => c.classification === "not-comparable" || c.classification === "false-resolved" && !unconfirmedOnly(r, c))) {
     reasons.push("some findings could not be compared");
   }
   const contribution = reasons.length ? "neutral" : "pass";
@@ -25850,6 +25886,7 @@ function sinceLastPushSection(delta2, reportUrl) {
   const heading = `### Since the last push (${code(delta2.previousHeadSha.slice(0, 7), 7)})${delta2.previousUnverified ? " (the last push was unverified)" : ""}`;
   const out = [heading, "", ...shown];
   if (more > 0) out.push(`- \u2026and ${more} more in the ${link("full report", reportUrl)}`);
+  for (const n of delta2.notRechecked ?? []) out.push(`- \u26AA **Not rechecked:** ${n.count === null ? "more" : n.count} earlier ${esc((ENGINE_LABEL[n.engine] ?? n.engine).replace(/^\S+ /, ""), 40)} finding${n.count === 1 ? "" : "s"} over the 200-per-area limit`);
   return out.join("\n");
 }
 function sinceLastPushSummaryLine(delta2) {
@@ -25957,7 +25994,7 @@ function renderComment(results, outcome, ctx) {
     banners.push(`> \u{1F7E1} The PR preview loads the ${name}, which production doesn't, so timing differences may come from it.${fix === void 0 ? "" : ` Turn it off: ${fix}.`}`);
   }
   const table = [
-    "| Area | Result | Compared against | New | Resolved |",
+    "| Area | Result | Compared against | New | No longer detected |",
     "|---|---|---|---|---|",
     ...shown.map((r) => {
       const c = counts(r);
@@ -26067,7 +26104,9 @@ function renderComment(results, outcome, ctx) {
   const notComparable = [...bucket("not-comparable"), ...bucket("false-resolved")];
   if (notComparable.length) tail.push(["<details>", `<summary>\u26AA ${notComparable.length} finding(s) could not be compared (a page wasn't scanned on one side)</summary>`, "", ...notComparable.slice(0, REST_LINES).map(restLine), "", "</details>"].join("\n"));
   const resolved = bucket("resolved");
-  if (resolved.length) tail.push(["<details>", `<summary>\u2705 ${resolved.length} resolved by this PR</summary>`, "", ...resolved.slice(0, REST_LINES).map(restLine), "", "</details>"].join("\n"));
+  if (resolved.length) tail.push(["<details>", `<summary>${resolved.length} no longer detected compared with the base</summary>
+
+A finding can disappear when page content changes. This comparison alone cannot verify a fix.`, "", ...resolved.slice(0, REST_LINES).map(restLine), "", "</details>"].join("\n"));
   const suppressed = bucket("suppressed");
   if (suppressed.length) tail.push(`<sub>\u{1F507} ${suppressed.length} suppressed finding(s) not shown.</sub>`);
   if (informational.length && anyCompared) tail.push(`<sub>Not compared: ${informational.map((r) => `${ENGINE_LABEL[r.engine]} (${r.status})`).join(", ")}.</sub>`);
@@ -26139,6 +26178,37 @@ function decideCommentAction(existing, newBody, botLogins) {
   return mine.body === newBody ? { action: "noop", commentId: mine.id } : { action: "edit", commentId: mine.id };
 }
 
+// ../core/src/measure.ts
+var LAB_METRICS = ["LCP", "FCP", "TBT", "CLS", "SI", "TTFB"];
+var ABS_MIN = { LCP: 100, FCP: 100, TBT: 50, CLS: 0.02, SI: 150, TTFB: 50 };
+var REL_MIN = 0.1;
+var MIN_RUNS = 3;
+function threshold(metric, baseMedian) {
+  return Math.max(ABS_MIN[metric], REL_MIN * baseMedian);
+}
+function median(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function values(runs, m) {
+  return runs.filter((r) => r.valid).map((r) => r.metrics[m]).filter((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+}
+function decideMetric(metric, base, head, minRuns = MIN_RUNS) {
+  const b = values(base, metric), h = values(head, metric);
+  const runs = { base: b.length, head: h.length };
+  if (b.length < minRuns || h.length < minRuns) {
+    return { metric, verdict: "inconclusive", reason: "too-few-runs", baseMedian: null, headMedian: null, threshold: null, headRunsWorse: 0, runs, spread: null };
+  }
+  const bm = median(b), hm = median(h), t = threshold(metric, bm);
+  const k = h.filter((x) => x - bm > t).length;
+  const spread = { base: Math.max(...b) - Math.min(...b), head: Math.max(...h) - Math.min(...h) };
+  const common = { metric, baseMedian: bm, headMedian: hm, threshold: t, headRunsWorse: k, runs, spread };
+  if (k === h.length) return { ...common, verdict: "regression", reason: "all-runs-worse" };
+  if (k <= Math.floor(h.length / 3)) return { ...common, verdict: "pass", reason: k === 0 ? "within-threshold" : "outlier-tolerated" };
+  return { ...common, verdict: "inconclusive", reason: "runs-disagree" };
+}
+
 // ../core/src/pushDelta.ts
 function measurementSetupOf(servingMode, baselineMode) {
   if (typeof servingMode === "string" && servingMode !== "") return servingMode;
@@ -26164,7 +26234,7 @@ function setupLabel(s) {
   return SETUP_LABEL[s] ?? s;
 }
 var REIDENTIFIED_BUNDLE_RULES = /* @__PURE__ */ new Set(["source-maps-in-prod"]);
-var ABSOLUTE_RULES = /* @__PURE__ */ new Set(["budget-exceeded"]);
+var ABSOLUTE_RULES = /* @__PURE__ */ new Set(["budget-exceeded", "budget-near"]);
 var ENGINE_STATE_REASON = {
   "scan-failed": "the scan did not complete",
   "no-baseline": "no baseline for this push",
@@ -26188,11 +26258,12 @@ function pageKeyOf(url) {
 function pageScannedThisPush(r, pagePath) {
   return r.headPages.some((p) => p.success && pageKeyOf(p.url) === pagePath);
 }
-var CROSS_PAGE_UNITS = {
-  "seo:cross-page": { engine: "seo", rules: ["duplicate-title", "duplicate-meta-description"] }
-};
 function crossPageIncomplete(r, engine, ruleId) {
   return Object.entries(CROSS_PAGE_UNITS).some(([unit, u]) => u.engine === engine && u.rules.includes(ruleId) && r.headPages.some((p) => p.url === `unit:${unit}` && !p.success));
+}
+function documentUncertain(r, pagePath, sameBase) {
+  const said = (unit) => r.headPages.some((p) => !p.success && (pagePath === null ? p.url.startsWith(`unit:${unit}`) : p.url === `unit:${unit}${pagePath}`));
+  return said(ROUTE_MOVED_UNIT) || !sameBase && said(ROUTE_REDIRECTED_UNIT);
 }
 function linkChecksIncomplete(r, f) {
   if (r.engine !== "links") return false;
@@ -26201,6 +26272,56 @@ function linkChecksIncomplete(r, f) {
     return r.headPages.some((p) => !p.success && p.url === "unit:" + unit);
   }
   return /^(broken-link-|redirect-)/.test(f.ruleId) && r.headPages.some((p) => !p.success && (p.url === "unit:internal-links" || p.url === "unit:external-links"));
+}
+function coverageLost(prev, r, f, ctx) {
+  if (r.engine !== "performance" && prev.engineVersion !== void 0 && r.engineVersion !== prev.engineVersion) return ["not-comparable", "this area's checks changed version between the two pushes"];
+  if (r.engine === "performance" && ABSOLUTE_RULES.has(f.ruleId) && ctx.budgetChanged === true) return ["not-comparable", "this pull request changes the budget file"];
+  const partial = (rule, page) => r.headPages.some((p) => !p.success && p.url === `unit:${RULE_PARTIAL_UNIT}${rule}:${page}`);
+  if ([f.ruleId, "*"].some((rule) => partial(rule, "*") || f.pagePath !== null && partial(rule, f.pagePath))) return ["page-not-scanned", r.engine === "bundle" ? "the build output was not complete on this push" : "this check reached its limit on this push, so not everything was looked at"];
+  return null;
+}
+var LOCALE_TITLE = /^(?:Missing key|Orphaned key|Untranslated value|Empty translation|Placeholder mismatch|Suspicious length ratio|HTML tag mismatch|Duplicate key|Broken plural key) in ([A-Za-z0-9_-]{1,40})(?: locale file| — .*)?$/;
+function localeUnitOf(f) {
+  if (f.scanUnit !== void 0) return /^locale:[A-Za-z0-9_-]+$/.test(f.scanUnit) ? f.scanUnit : null;
+  const named = LOCALE_TITLE.exec(f.title);
+  return named === null ? null : `locale:${named[1]}`;
+}
+function localeNotVerifiable(r, f) {
+  if (r.engine !== "i18n") return null;
+  const unitsOf = (pages, kind) => pages.filter((p) => p.url.startsWith(`unit:${kind}`));
+  const locales = unitsOf(r.headPages, "locale:"), read = (unit2) => {
+    const own = locales.filter((p) => p.url === `unit:${unit2}`);
+    return own.length > 0 && own.every((p) => p.success);
+  };
+  if (f.ruleId === "locale-scan-capped") return locales.length > 0 && locales.every((p) => p.success) ? null : "the translation files were not all read on this push";
+  const unit = localeUnitOf(f);
+  if (unit === null) return "the earlier result does not say which translation file it was about";
+  if (!read(unit)) return "the translation file was not read on this push";
+  const base = r.basePages ?? [], source = (pages) => unitsOf(pages, LOCALE_SOURCE_UNIT).map((p) => p.url).join();
+  if (source(r.headPages).endsWith(`/${unit.slice("locale:".length)}`)) return "its language is now the one the others are compared with, so it was not checked";
+  const changed = source(base) !== "" ? source(base) !== source(r.headPages) : base.some((p) => p.url === "unit:locale:en" && p.success) && !locales.some((p) => p.url === "unit:locale:en");
+  return changed ? "the translations were compared with another source on this push" : null;
+}
+function tooCloseToConfirm(r, f, measurements) {
+  const metric = f.metric;
+  const missing = "no comparable paired measurements for this page and metric";
+  if (!metric || !f.pagePath || !LAB_METRICS.includes(metric)) return missing;
+  const m = r.perfMetricDeltas?.[f.pagePath]?.[metric];
+  if (!m || !Number.isFinite(m.baseMedian) || !Number.isFinite(m.headMedian)) return missing;
+  const runs = (side) => measurements.filter((x) => x.side === side && x.valid && Number.isFinite(x.metrics[metric]) && x.metrics[metric] >= 0 && pagePathOf(x.url) === f.pagePath);
+  const base = runs("base"), head = runs("head");
+  if ([base, head].some((side) => new Set(side.map((x) => x.index)).size !== side.length)) return missing;
+  const d = decideMetric(metric, base, head);
+  if (d.verdict !== "pass" || d.baseMedian !== m.baseMedian || d.headMedian !== m.headMedian) return missing;
+  if (d.reason === "outlier-tolerated" && d.spread && d.threshold !== null && d.spread.base > d.threshold && d.spread.head > d.threshold) return "paired measurements are unstable, repeat the check";
+  return m.headMedian - m.baseMedian > threshold(metric, m.baseMedian) / 2 ? `${metric} is still slower than on main, only no longer in every run` : null;
+}
+var BUDGET_RULES = ABSOLUTE_RULES;
+function budgetNotMeasured(f, measurements) {
+  const metric = f.metric;
+  if (metric === null || f.pagePath === null) return true;
+  const runs = measurements.filter((x) => x.side === "head" && x.valid && pagePathOf(x.url) === f.pagePath && Number.isFinite(x.metrics[metric]) && x.metrics[metric] >= 0);
+  return runs.length < MIN_RUNS || new Set(runs.map((x) => x.index)).size !== runs.length;
 }
 function currentDeltaOf(r, pagePath, metric) {
   if (r.engine !== "performance" || pagePath === null || metric === null) return null;
@@ -26278,15 +26399,29 @@ function pushDelta(previous, current, ctx) {
         entries.push(entryOf(f, prevEngine.engine, "still-present", null, null, isPerformanceCause(prevEngine.engine, f.kind) ? null : currentDeltaOf(r, f.pagePath, f.metric)));
         continue;
       }
+      if (prevEngine.engine === "performance" && f.ruleId === "budget-near" && r.findings.some((c) => (c.classification === "new" || c.classification === "worsened") && c.finding.ruleId === "budget-exceeded" && c.finding.metric === f.metric && c.finding.pageUrl !== null && pageKeyOf(c.finding.pageUrl) === f.pagePath)) {
+        entries.push(entryOf(f, prevEngine.engine, "still-present", null, null));
+        continue;
+      }
+      if (prevEngine.engine === "performance" && BUDGET_RULES.has(f.ruleId) && r.findings.some((c) => c.classification !== "resolved" && c.finding.ruleId === "budget-exceeded" && c.finding.metric === f.metric && c.finding.pageUrl !== null && pageKeyOf(c.finding.pageUrl) === f.pagePath)) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "not-comparable", "a matching overrun prevents verification of this budget"));
+        continue;
+      }
       const blocked = sameFingerprint.find((c) => c.classification === "false-resolved" || c.classification === "not-comparable" || c.classification === "suppressed");
       if (blocked !== void 0) {
         const kind = blocked.classification === "false-resolved" ? "false-resolved" : blocked.classification === "not-comparable" ? "not-comparable" : "suppressed";
-        const reason = blocked.classification === "false-resolved" ? "the page could not be scanned" : blocked.classification === "not-comparable" ? "not comparable" : "dismissed";
+        const reason = blocked.classification === "false-resolved" ? screenDoubted(prevEngine.engine, r.headPages, blocked.finding) ? "the page may not be the same page" : "the page could not be scanned" : blocked.classification === "not-comparable" ? "not comparable" : "dismissed";
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", kind, reason));
         continue;
       }
       if (f.pagePath !== null && !pageScannedThisPush(r, f.pagePath)) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", `${f.pagePath} was not scanned on this push`));
+        continue;
+      }
+      const sameBase = previous.mergeBaseSha !== null && previous.mergeBaseSha === ctx.mergeBaseSha;
+      const crossPage = CROSS_PAGE_RULES.has(`${prevEngine.engine}\0${f.ruleId}`);
+      if (f.pagePath !== null && documentUncertain(r, crossPage ? null : f.pagePath, sameBase)) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", `${crossPage ? "a page this check compares" : f.pagePath} opened another address, so it may not be the same page`));
         continue;
       }
       if (isPerformanceCause(prevEngine.engine, f.kind)) {
@@ -26326,8 +26461,27 @@ function pushDelta(previous, current, ctx) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", "not all link targets were checked on this push"));
         continue;
       }
+      const locale = localeNotVerifiable(r, f);
+      if (locale !== null) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "page-not-scanned", locale));
+        continue;
+      }
+      const lost = coverageLost(prevEngine, r, f, ctx);
+      if (lost !== null) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", lost[0], lost[1]));
+        continue;
+      }
       if (prevEngine.engine === "performance" && f.metric !== null && f.pagePath !== null && inconclusive.has(`${f.pagePath}\0${f.metric}`)) {
         entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "metric-inconclusive", `${f.metric} was inconclusive (too noisy) on this push`));
+        continue;
+      }
+      const close = prevEngine.engine === "performance" && f.ruleId === "lab-regression" ? tooCloseToConfirm(r, f, ctx.measurements ?? []) : null;
+      if (close !== null) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "metric-inconclusive", close));
+        continue;
+      }
+      if (prevEngine.engine === "performance" && BUDGET_RULES.has(f.ruleId) && budgetNotMeasured(f, ctx.measurements ?? [])) {
+        entries.push(entryOf(f, prevEngine.engine, "unable-to-verify", "metric-inconclusive", "the budgeted metric was not measured on this page on this push"));
         continue;
       }
       if (prevEngine.engine === "performance" && f.metric !== null && previous.mergeBaseSha !== null && previous.mergeBaseSha !== ctx.mergeBaseSha) {
@@ -26381,8 +26535,20 @@ function pushDelta(previous, current, ctx) {
     previousRunId: previous.runId,
     previousUnverified: previous.unverified,
     entries,
-    newSincePrevious
+    newSincePrevious,
+    ...previous.engines.some((e) => e.truncated === true) ? { notRechecked: previous.engines.filter((e) => e.truncated === true).map((e) => ({ engine: e.engine, count: e.omitted ?? null })) } : {}
   };
+}
+function publishedPushDelta(previous, current, ctx) {
+  const delta2 = pushDelta(previous, current, ctx);
+  for (const entry of delta2.entries) {
+    if (entry.status !== "verified-fixed" && entry.status !== "defect-corrected") continue;
+    if (entry.pagePath === null && (entry.engine === "bundle" || entry.engine === "i18n")) continue;
+    entry.status = "unable-to-verify";
+    entry.reasonKind = "not-comparable";
+    entry.reason = "no longer detected on this push. Check the same page and sign-in state before treating this as fixed";
+  }
+  return delta2;
 }
 
 // src/trust.ts
@@ -26495,37 +26661,6 @@ function linkLcpDiagnosticsToChangedFiles(results, changedFiles, repoFullName, h
       f.diagnostics = { ...f.diagnostics, lcp: linkable ? { ...measured, ...lcpFileLinks(measured.head, f.pageUrl ?? "", changedFiles, repoFullName, headSha, changedFileLink2) } : measured };
     }
   }
-}
-
-// ../core/src/measure.ts
-var LAB_METRICS = ["LCP", "FCP", "TBT", "CLS", "SI", "TTFB"];
-var ABS_MIN = { LCP: 100, FCP: 100, TBT: 50, CLS: 0.02, SI: 150, TTFB: 50 };
-var REL_MIN = 0.1;
-var MIN_RUNS = 3;
-function threshold(metric, baseMedian) {
-  return Math.max(ABS_MIN[metric], REL_MIN * baseMedian);
-}
-function median(xs) {
-  const s = [...xs].sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-function values(runs, m) {
-  return runs.filter((r) => r.valid).map((r) => r.metrics[m]).filter((v) => typeof v === "number");
-}
-function decideMetric(metric, base, head, minRuns = MIN_RUNS) {
-  const b = values(base, metric), h = values(head, metric);
-  const runs = { base: b.length, head: h.length };
-  if (b.length < minRuns || h.length < minRuns) {
-    return { metric, verdict: "inconclusive", reason: "too-few-runs", baseMedian: null, headMedian: null, threshold: null, headRunsWorse: 0, runs, spread: null };
-  }
-  const bm = median(b), hm = median(h), t = threshold(metric, bm);
-  const k = h.filter((x) => x - bm > t).length;
-  const spread = { base: Math.max(...b) - Math.min(...b), head: Math.max(...h) - Math.min(...h) };
-  const common = { metric, baseMedian: bm, headMedian: hm, threshold: t, headRunsWorse: k, runs, spread };
-  if (k === h.length) return { ...common, verdict: "regression", reason: "all-runs-worse" };
-  if (k <= Math.floor(h.length / 3)) return { ...common, verdict: "pass", reason: k === 0 ? "within-threshold" : "outlier-tolerated" };
-  return { ...common, verdict: "inconclusive", reason: "runs-disagree" };
 }
 
 // ../../src/config/parseConfig.ts
@@ -27036,7 +27171,7 @@ async function runPublish(ev, deps) {
   let delta2 = null;
   const previousPush = context2.previousPush ?? null;
   if (kind === "pr" && previousPush !== null && previousPush.engines.some((e) => e.findings.length > 0)) {
-    delta2 = pushDelta(previousPush, results, {
+    delta2 = publishedPushDelta(previousPush, results, {
       measurements: artifact_.engines.find((e) => e.engine === "performance")?.perf?.measurements ?? [],
       mergeBaseSha: trustedMergeBaseSha,
       fingerprintVersion: artifact_.fingerprintVersion,
@@ -27047,7 +27182,10 @@ async function runPublish(ev, deps) {
       inconclusive: inconclusiveMetricsOf(artifact_.engines.find((e) => e.engine === "performance") ?? null),
       // rule 3a: this push's measurement setup, from its own performance result
       servingMode: results.find((r) => r.engine === "performance")?.servingMode ?? null,
-      baselineMode: results.find((r) => r.engine === "performance")?.baseline.mode ?? null
+      baselineMode: results.find((r) => r.engine === "performance")?.baseline.mode ?? null,
+      // E32: the budget file named by the trusted merge-base config, in GitHub's own list of changed files.
+      // N01: that list stops at 3,000 files, and a list that was cut off can't show the budget is untouched
+      budgetChanged: blockingPolicy.budgetFile !== void 0 && changedFiles !== null && (changedFiles.length >= 3e3 || changedFiles.some((c) => c.filename === blockingPolicy.budgetFile))
     });
   }
   const bundlePart = artifact_.engines.find((e) => e.engine === "bundle");
@@ -27404,7 +27542,7 @@ async function resolveBlockingPolicy(deps, trustedMergeBase) {
   if (text === null) return { thresholds: {}, note: null };
   const { config } = parseConfig(text);
   if (config === null) return { thresholds: {}, note: UNREADABLE };
-  return { thresholds: config.blocking ?? {}, note: null };
+  return { thresholds: config.blocking ?? {}, note: null, ...config.budgetFile !== null ? { budgetFile: config.budgetFile.replace(/^\.\//, "") } : {} };
 }
 function isSafeRepoPath(p) {
   return p.length > 0 && p.length <= 255 && !p.startsWith("/") && !p.includes("\\") && !p.includes("://") && p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
