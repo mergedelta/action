@@ -28293,7 +28293,7 @@ function adaptPerfFindings(findings, pageUrl) {
 }
 
 // src/release.ts
-var SCANNER_RELEASE = "v1.12.0";
+var SCANNER_RELEASE = "v1.13.0";
 
 // src/localBuild.ts
 var DEFAULT_BUILD_TIMEOUT_MINUTES = 10;
@@ -29967,9 +29967,9 @@ for (const r of PINNED_RULES) RULE_CONFIDENCE2[r] = confidenceFor2(r);
 // ../engine-a11y/src/findings/mapViolations.ts
 var TAG_TO_CRITERION = {
   wcag111: "1.1.1 Non-text Content",
-  wcag121: "1.2.1 Audio-only and Video-only",
+  wcag121: "1.2.1 Audio-only and Video-only (Prerecorded)",
   wcag122: "1.2.2 Captions (Prerecorded)",
-  wcag123: "1.2.3 Audio Description or Media Alternative",
+  wcag123: "1.2.3 Audio Description or Media Alternative (Prerecorded)",
   wcag124: "1.2.4 Captions (Live)",
   wcag125: "1.2.5 Audio Description (Prerecorded)",
   wcag131: "1.3.1 Info and Relationships",
@@ -29987,6 +29987,7 @@ var TAG_TO_CRITERION = {
   wcag1412: "1.4.12 Text Spacing",
   wcag1413: "1.4.13 Content on Hover or Focus",
   wcag212: "2.1.2 No Keyboard Trap",
+  wcag213: "2.1.3 Keyboard (No Exception)",
   wcag214: "2.1.4 Character Key Shortcuts",
   wcag211: "2.1.1 Keyboard",
   wcag221: "2.2.1 Timing Adjustable",
@@ -29999,11 +30000,13 @@ var TAG_TO_CRITERION = {
   wcag245: "2.4.5 Multiple Ways",
   wcag246: "2.4.6 Headings and Labels",
   wcag247: "2.4.7 Focus Visible",
-  wcag2411: "2.4.11 Focus Appearance",
+  wcag2411: "2.4.11 Focus Not Obscured (Minimum)",
   wcag251: "2.5.1 Pointer Gestures",
   wcag252: "2.5.2 Pointer Cancellation",
   wcag253: "2.5.3 Label in Name",
   wcag254: "2.5.4 Motion Actuation",
+  wcag257: "2.5.7 Dragging Movements",
+  wcag258: "2.5.8 Target Size (Minimum)",
   wcag311: "3.1.1 Language of Page",
   wcag312: "3.1.2 Language of Parts",
   wcag321: "3.2.1 On Focus",
@@ -31271,9 +31274,26 @@ function isAnchorFragment(fragment) {
   if (fragment.startsWith(":~:")) return false;
   return true;
 }
+function fragmentFound(fragment, anchors) {
+  const own = fragment.split(":~:")[0];
+  if (own === "") return true;
+  if (anchors.has(own.toLowerCase())) return true;
+  const d = percentDecoded(own).toLowerCase();
+  return d === "top" || anchors.has(d);
+}
+function percentDecoded(s) {
+  const from = new TextEncoder().encode(s), to = [];
+  for (let i = 0; i < from.length; i++) {
+    const hex = from[i] === 37 ? String.fromCharCode(...from.slice(i + 1, i + 3)) : "";
+    if (/^[0-9a-f]{2}$/i.test(hex)) {
+      to.push(parseInt(hex, 16));
+      i += 2;
+    } else to.push(from[i]);
+  }
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(to));
+}
 function checkAnchors(links, pageAnchors, statusMap, pageUrl) {
-  const anchorLookup = /* @__PURE__ */ new Map();
-  for (const a of pageAnchors) anchorLookup.set(a.toLowerCase(), a);
+  const anchorLookup = new Set(pageAnchors.map((a) => a.toLowerCase()));
   const pageOrigin = (() => {
     try {
       return new URL(pageUrl).origin;
@@ -31300,7 +31320,7 @@ function checkAnchors(links, pageAnchors, statusMap, pageUrl) {
       }
     }
     if (!isSamePage && !sameOrigin) continue;
-    if (anchorLookup.has(fragment.toLowerCase())) continue;
+    if (fragmentFound(fragment, anchorLookup)) continue;
     const targetUrl = isSamePage ? pageUrl : href.slice(0, hashIdx);
     const status = statusMap.get(targetUrl) ?? statusMap.get(href);
     const nonOkTarget = status !== void 0 && status.statusCode !== 200 || isSamePage && pageStatus !== void 0 && pageStatus.statusCode !== 200;
@@ -31378,11 +31398,11 @@ function anchorsFromHtml(rawHtml) {
   const idRe = /<[a-zA-Z][^>]*?\sid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi;
   let m;
   while ((m = idRe.exec(html)) !== null) anchors.add(m[1] ?? m[2] ?? m[3] ?? "");
-  const nameRe = /<a\s[^>]*name\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
-  while ((m = nameRe.exec(html)) !== null) anchors.add(m[1] ?? m[2] ?? "");
+  const nameRe = /<a\s(?:[^>]*?\s)?name\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi;
+  while ((m = nameRe.exec(html)) !== null) anchors.add(m[1] ?? m[2] ?? m[3] ?? "");
   return [...anchors];
 }
-var ANCHORS_EXPR = `[...document.querySelectorAll('[id], a[name]')].map((e) => e.id || e.getAttribute('name') || '').filter(Boolean)`;
+var ANCHORS_EXPR = `[...document.querySelectorAll('[id], a[name]')].flatMap((e) => [e.id, e.localName === 'a' ? e.getAttribute('name') : '']).filter(Boolean)`;
 async function anchorsFromLoaded(loaded) {
   try {
     const ids = await loaded.evaluate(ANCHORS_EXPR);
@@ -31599,6 +31619,14 @@ function externalCapFinding(count, pageUrl) {
     category: "external-cap"
   };
 }
+var pageOf = (u) => {
+  try {
+    const x = new URL(u);
+    return `${x.origin}${x.pathname.replace(/\/+$/, "")}${x.search}`;
+  } catch {
+    return u;
+  }
+};
 var LINK_BUDGETS = { internalMs: 5e4, externalMs: 5e4 };
 var INTERNAL_UNIT = "internal-links";
 var EXTERNAL_UNIT = "external-links";
@@ -31682,7 +31710,7 @@ async function scanSideDetailed(loadedPages, deps = {}) {
     });
     findings.push(...checkAnchors(samePageOnly, p.anchors, internalResults, p.loaded.url));
   }
-  const anchorsByUrl = /* @__PURE__ */ new Map();
+  const anchorsByUrl = /* @__PURE__ */ new Map(), missing = new Set([...deps.failedPages ?? [], ...failedPages].map(pageOf)), anchorsUnchecked = /* @__PURE__ */ new Set();
   for (const p of pages) anchorsByUrl.set(p.loaded.url, p.anchors);
   for (const p of pages) {
     const { internal } = splitInternalExternal(p.links, p.loaded.url);
@@ -31693,8 +31721,11 @@ async function scanSideDetailed(loadedPages, deps = {}) {
       if (!fragment || !isAnchorFragment(fragment)) continue;
       const base = l.resolved.split("#")[0];
       const targetAnchors = anchorsByUrl.get(base) ?? null;
-      if (targetAnchors === null) continue;
-      if (targetAnchors.some((a) => a.toLowerCase() === fragment.toLowerCase())) continue;
+      if (targetAnchors === null) {
+        if (missing.has(pageOf(base))) anchorsUnchecked.add(p.loaded.url);
+        continue;
+      }
+      if (fragmentFound(fragment, new Set(targetAnchors.map((a) => a.toLowerCase())))) continue;
       const status = internalResults.get(base);
       const nonOkTarget = status !== void 0 && status.statusCode !== 200;
       findings.push({
@@ -31753,7 +31784,7 @@ async function scanSideDetailed(loadedPages, deps = {}) {
   if ((unchecked.internal > 0 || budgetSkipped > 0) && pages.length > 0) {
     findings.push(budgetFinding(unchecked.internal, budgetSkipped, pages[0].loaded.url));
   }
-  return { findings, failedPages, unchecked };
+  return { findings, failedPages, unchecked, anchorsUnchecked: [...anchorsUnchecked] };
 }
 function budgetFinding(internal, external, pageUrl) {
   const parts = [internal > 0 ? `${internal} internal` : "", external > 0 ? `${external} external` : ""].filter(Boolean).join(" and ");
@@ -31909,7 +31940,7 @@ function toFindings4(natives, ctx) {
 }
 
 // src/engines/links.ts
-var LINKS_ENGINE_VERSION = "0.2.0";
+var LINKS_ENGINE_VERSION = "0.3.0";
 function linksEngine() {
   return {
     id: "links",
@@ -31932,7 +31963,7 @@ function linksEngine() {
         for (const failed2 of ctx.failedPages) pages.push({ ...failed2 });
         return { pages, findings };
       }
-      const r = await scanSideDetailed(loaded, { signal: ctx.signal });
+      const r = await scanSideDetailed(loaded, { signal: ctx.signal, failedPages: ctx.failedPages.map((p) => p.url) });
       findings.push(...toFindings4(r.findings, { engineVersion: LINKS_ENGINE_VERSION }));
       const failed = new Set(r.failedPages);
       for (const page of ctx.pages) {
@@ -31940,6 +31971,7 @@ function linksEngine() {
       }
       if (r.unchecked.internal > 0) pages.push({ url: `unit:${INTERNAL_UNIT}`, success: false, failureReason: "timeout" });
       if (r.unchecked.external > 0) pages.push({ url: `unit:${EXTERNAL_UNIT}`, success: false, failureReason: "timeout" });
+      for (const url of r.anchorsUnchecked) pages.push({ url: `unit:${RULE_PARTIAL_UNIT}broken-anchor:${pagePathOf(url)}`, success: false, failureReason: "other" });
       for (const failed2 of ctx.failedPages) pages.push({ ...failed2 });
       return { pages, findings };
     }
@@ -35872,13 +35904,15 @@ function checkKeys(sourceKeys, targetKeys, ignoredKeys = []) {
 // ../engine-i18n/src/checks/values.ts
 var HTML_TAG_RE = /<\/?[a-zA-Z][^>]*>/g;
 var MIN_UNTRANSLATED_LEN = 4;
-function extractPlaceholders(str3) {
+function extractPlaceholders(str3, quotesAreText = false) {
   const out = /* @__PURE__ */ new Set();
-  parseMessage(str3, 0, out, false);
+  parseMessage(quotesAreText ? str3.replaceAll("'", " ") : str3, 0, out, false);
   const printfCount = (str3.match(/%s/g) ?? []).length;
   for (let i = 1; i <= printfCount; i++) out.add(`%s#${i}`);
   return out;
 }
+var ICU_RE = /(?<!\{)\{\s*[\w.-]+\s*,\s*(?:plural|select|selectordinal|number|date|time)\b|[A-Za-z]''[A-Za-z]/;
+var QUOTED_RE = /'\{[A-Za-z_][\w.-]*\}/;
 var ARG_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$|^\d+$/;
 var BRANCHED = /* @__PURE__ */ new Set(["plural", "select", "selectordinal"]);
 function parseMessage(str3, i, out, nested) {
@@ -35909,6 +35943,7 @@ function parseMessage(str3, i, out, nested) {
       continue;
     }
     if (c === "{") {
+      if (!closes(str3, i + 1)) return str3.length;
       i = parseArgument(str3, i + 1, out);
       continue;
     }
@@ -35916,6 +35951,18 @@ function parseMessage(str3, i, out, nested) {
     i++;
   }
   return i;
+}
+function closes(str3, i) {
+  for (let depth = 1; i < str3.length; i++) {
+    if (str3[i] === "'" && str3[i + 1] === "'") i++;
+    else if (str3[i] === "'" && /[{}#]/.test(str3[i + 1] ?? "")) {
+      const end = str3.indexOf("'", i + 1);
+      if (end === -1) return false;
+      i = end;
+    } else if (str3[i] === "{") depth++;
+    else if (str3[i] === "}" && --depth === 0) return true;
+  }
+  return false;
 }
 function parseArgument(str3, i, out) {
   const readPart = () => {
@@ -35962,10 +36009,12 @@ function checkValues(sourceKeys, targetKeys, ignoredKeys = [], lengthRatioThresh
   const result = {
     untranslatedKeys: [],
     emptyValueKeys: [],
+    ambiguousPlaceholderKeys: [],
     placeholderMismatchKeys: [],
     lengthRatioKeys: [],
     htmlMismatchKeys: []
   };
+  const icu = [...sourceKeys].some(([key, v]) => !ignored.has(key) && ICU_RE.test(v));
   for (const [key, srcVal] of sourceKeys.entries()) {
     if (ignored.has(key)) continue;
     const tgtVal = targetKeys.get(key);
@@ -35977,10 +36026,15 @@ function checkValues(sourceKeys, targetKeys, ignoredKeys = [], lengthRatioThresh
     if (tgtVal === srcVal && srcVal.length >= MIN_UNTRANSLATED_LEN) {
       result.untranslatedKeys.push(key);
     }
-    const srcPh = extractPlaceholders(srcVal);
-    const tgtPh = extractPlaceholders(tgtVal);
+    const asText = !icu && QUOTED_RE.test(srcVal);
+    const srcPh = extractPlaceholders(srcVal, asText);
+    const tgtPh = extractPlaceholders(tgtVal, asText);
     const mismatch = [...srcPh].some((p) => !tgtPh.has(p)) || [...tgtPh].some((p) => !srcPh.has(p));
     if (mismatch) result.placeholderMismatchKeys.push(key);
+    else if (icu && !ICU_RE.test(srcVal) && QUOTED_RE.test(srcVal)) {
+      const a = extractPlaceholders(srcVal, true), b = extractPlaceholders(tgtVal, true);
+      if ([...a].some((k) => !b.has(k)) || [...b].some((k) => !a.has(k))) result.ambiguousPlaceholderKeys.push(key);
+    }
     if (srcVal.length > 0) {
       const ratio = tgtVal.length / srcVal.length;
       if (ratio < lengthRatioThresholds.min || ratio > lengthRatioThresholds.max) {
@@ -36028,13 +36082,24 @@ var PLURAL_RULES = {
   vi: ["other"]
 };
 var PLURAL_SUFFIXES = ["zero", "one", "two", "few", "many", "other"];
+var MANY_IS_FRACTIONAL = /* @__PURE__ */ new Set(["cs", "sk", "lt", "gv", "sgs"]);
+var languageOf = (locale) => {
+  const raw = locale.split(/[-_]/)[0].toLowerCase();
+  try {
+    return new Intl.Locale(raw).language;
+  } catch {
+    return raw;
+  }
+};
+var manyIsFractional = (locale) => MANY_IS_FRACTIONAL.has(languageOf(locale));
 function getRequiredPluralForms(locale) {
-  const lang = locale.split(/[-_]/)[0].toLowerCase();
-  return PLURAL_RULES[lang] ?? getValidPluralForms(locale);
+  const forms = PLURAL_RULES[languageOf(locale)] ?? getValidPluralForms(locale);
+  if (forms && manyIsFractional(locale)) return forms.filter((f) => f !== "many");
+  return forms;
 }
 function getValidPluralForms(locale, ordinal = false) {
   try {
-    const tag = locale.replace("_", "-");
+    const tag = locale.replaceAll("_", "-");
     if (Intl.PluralRules.supportedLocalesOf([tag]).length > 0) {
       const cats = new Intl.PluralRules(tag, { type: ordinal ? "ordinal" : "cardinal" }).resolvedOptions().pluralCategories;
       return PLURAL_SUFFIXES.filter((c) => cats.includes(c));
@@ -36061,9 +36126,12 @@ function validatePluralKeys(flatKeys, locale) {
   }
   const results = [];
   for (const [base, foundForms] of baseKeys) {
-    const missingForms = requiredForms.filter((f) => !foundForms.includes(f));
-    const valid = getValidPluralForms(locale) ?? requiredForms;
-    const extraForms = foundForms.filter((f) => !requiredForms.includes(f) && !valid.includes(f));
+    const ordinal = base.endsWith("_ordinal");
+    const required = ordinal ? getValidPluralForms(locale, true) : requiredForms;
+    if (required === null) continue;
+    const missingForms = required.filter((f) => !foundForms.includes(f));
+    const valid = getValidPluralForms(locale, ordinal) ?? required;
+    const extraForms = foundForms.filter((f) => !required.includes(f) && !valid.includes(f) && (ordinal || f !== "zero"));
     if (missingForms.length || extraForms.length) {
       results.push({ key: base, locale, missingForms, extraForms });
     }
@@ -36086,15 +36154,16 @@ function isPluralFormOfSourceKey(key, locale, sourceKeys) {
   const m = PLURAL_KEY_RE.exec(key);
   if (m === null) return false;
   const cats = pluralCategoriesOf(locale, m[2] !== void 0);
-  if (cats === null || !cats.includes(m[3])) return false;
+  if (cats === null || !(cats.includes(m[3]) || m[3] === "zero" && m[2] === void 0)) return false;
   const prefix = `${m[1]}${m[2] ?? ""}_`;
   return [...sourceKeys.keys()].some((k) => k.startsWith(prefix) && PLURAL_KEY_RE.test(k));
 }
 function compareLocales(source, target, ignoredKeys = []) {
   const raw = checkKeys(source.keys, target.keys, ignoredKeys);
-  const missingKeys = raw.missingKeys.filter((k) => !isPluralFormNotUsedBy(k, target.locale));
+  const otherMany = manyIsFractional(target.locale) && !manyIsFractional(source.locale);
+  const missingKeys = raw.missingKeys.filter((k) => !isPluralFormNotUsedBy(k, target.locale) && !(otherMany && PLURAL_KEY_RE.exec(k)?.[3] === "many"));
   const extraKeys = raw.extraKeys.filter((k) => !isPluralFormOfSourceKey(k, target.locale, source.keys));
-  const { untranslatedKeys, emptyValueKeys, placeholderMismatchKeys, lengthRatioKeys, htmlMismatchKeys } = checkValues(source.keys, target.keys, ignoredKeys);
+  const { ambiguousPlaceholderKeys, untranslatedKeys, emptyValueKeys, placeholderMismatchKeys, lengthRatioKeys, htmlMismatchKeys } = checkValues(source.keys, target.keys, ignoredKeys);
   const pluralIssues = validatePluralKeys([...target.keys.keys()], target.locale);
   return {
     sourceLocale: source.locale,
@@ -36103,6 +36172,7 @@ function compareLocales(source, target, ignoredKeys = []) {
     extraKeys,
     untranslatedKeys,
     emptyValueKeys,
+    ambiguousPlaceholderKeys,
     placeholderMismatchKeys,
     lengthRatioKeys,
     htmlMismatchKeys,
@@ -36286,7 +36356,7 @@ function scanRepo(repoDir) {
   const findings = [...discovered.invalid];
   if (discovered.capped) findings.push(discovered.capped);
   if (discovered.sourceLocale === null || discovered.files.length < 2) {
-    return { findings, localeFiles: discovered.localeFiles, dirRel: discovered.dirRel, sourceLocale: null, unread: discovered.unread };
+    return { findings, localeFiles: discovered.localeFiles, dirRel: discovered.dirRel, sourceLocale: null, unread: discovered.unread, ambiguous: [] };
   }
   const byLocale = /* @__PURE__ */ new Map();
   for (const f of discovered.files) {
@@ -36304,10 +36374,12 @@ function scanRepo(repoDir) {
     }
     parsed.set(locale, { locale, filePath: fs[0].relPath, keys, duplicateKeys });
   }
+  const uncertain = /* @__PURE__ */ new Set();
   const source = parsed.get(discovered.sourceLocale);
   for (const [locale, target] of parsed) {
     if (locale === discovered.sourceLocale) continue;
     const result = compareLocales(source, target);
+    if (result.ambiguousPlaceholderKeys?.length) uncertain.add(locale);
     findings.push(...mapFindings2(result, source.keys));
   }
   return {
@@ -36315,7 +36387,8 @@ function scanRepo(repoDir) {
     localeFiles,
     dirRel: discovered.dirRel,
     sourceLocale: discovered.sourceLocale,
-    unread: discovered.unread
+    unread: discovered.unread,
+    ambiguous: [...uncertain].sort()
   };
 }
 
@@ -36402,7 +36475,7 @@ function toFindings6(natives, ctx) {
 }
 
 // src/engines/i18n.ts
-var I18N_ENGINE_VERSION = "0.2.0";
+var I18N_ENGINE_VERSION = "0.3.0";
 function localeScanUnits(r) {
   const locales = [.../* @__PURE__ */ new Set([...Object.keys(r.localeFiles), ...r.unread])].sort();
   if (locales.length === 0) return [];
@@ -36436,7 +36509,9 @@ function i18nEngine() {
         localeFiles: r.localeFiles
       });
       ctx.log(`i18n: ${r.dirRel || "no locale dir"} (source ${r.sourceLocale ?? "none"}), ${findings.length} findings`);
-      return { pages: localeScanUnits(r), findings };
+      const partial = r.ambiguous.length > 0 ? [{ url: `unit:${RULE_PARTIAL_UNIT}placeholder-mismatch:*`, success: false, failureReason: "other" }] : [];
+      if (r.ambiguous.length > 0) ctx.log(`i18n: placeholders in ${r.ambiguous.join(", ")} can be read in two ways, so a corrected placeholder can't be confirmed`);
+      return { pages: [...localeScanUnits(r), ...partial], findings };
     }
   };
 }

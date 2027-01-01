@@ -26121,7 +26121,7 @@ A finding can disappear when page content changes. This comparison alone cannot 
   }
   const reportLink = ctx.reportUrl ? `${link("Dashboard", ctx.reportUrl)} \xB7 ` : "";
   const pageNote = pages.length === 1 ? `Page ${code(displayUrl(pages[0]), 120)} \xB7 ` : "";
-  tail.push(`<sub>${pageNote}${reportLink}${link("Full report", ctx.runUrl)} \xB7 ${link("How to read this", "https://mergedelta.netlify.app/#/docs/pr-comment")} \xB7 MergeDelta \xB7 ${code(ctx.headSha.slice(0, 7))}</sub>`);
+  tail.push(`<sub>${pageNote}${reportLink}${link("Full report", ctx.runUrl)} \xB7 ${link("How to read this", "https://mergedelta.dev/docs/pr-comment/")} \xB7 MergeDelta \xB7 ${code(ctx.headSha.slice(0, 7))}</sub>`);
   let bodyBlocks = [head.join("\n"), ...banners, table.join("\n"), ...fallbackNotes, ...sincePush === "" ? [] : [sincePush], ...sections, ...betaBlocks, ...tail];
   let body = bodyBlocks.join("\n\n") + "\n";
   if (body.length > COMMENT_LIMIT && betaBlocks.length > 0) {
